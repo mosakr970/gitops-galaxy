@@ -5,6 +5,9 @@ auth:
   password: admin123
   database: appdb
 
+image:
+  tag: "16.1.0"
+
 primary:
   persistence:
     enabled: true
@@ -30,6 +33,8 @@ primary:
 
 metrics:
   enabled: true
+  image:
+    tag: "0.15.0"
   resources:
     requests:
       memory: 64Mi

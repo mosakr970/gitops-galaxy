@@ -1,1 +1,3 @@
+# Ignore .env files but allow helm chart templates
 .env
+!helm-charts/*/files/.env
