@@ -1,0 +1,13 @@
+apiVersion: v2
+name: backend
+description: Backend API service for GitOps Galaxy
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+maintainers:
+  - name: Devops Team
+    email: tipink707@gmail.com
+keywords:
+  - backend
+  - api
+  - nodejs

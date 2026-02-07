@@ -1,0 +1,31 @@
+# Development environment values for frontend
+replicaCount: 1
+
+image:
+  repository: 10.100.200.100:5000/diagnostic_frontend
+  pullPolicy: Always
+  tag: "latest"
+
+resources:
+  limits:
+    cpu: "240m"
+    memory: "256Mi"
+  requests:
+    cpu: "70m"
+    memory: "86Mi"
+
+envFromConfigMap: true
+
+env:
+  NODE_ENV: "development"
+  PORT: "3000"
+  BACKEND_URL: "http://backend.application.svc.cluster.local:5000/metrics-old"
+
+ingress:
+  enabled: true
+  className: "nginx"
+  hosts:
+    - host: "frontend.local"
+      paths:
+        - path: "/"
+          pathType: "Prefix"

@@ -1,0 +1,65 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: gitops-galaxy
+  namespace: argocd
+  finalizers:
+  - resources-finalizer.argocd.argoproj.io
+spec:
+  description: GitOps Galaxy project - Main Application Project
+
+  # Source repositories allowed
+  sourceRepos:
+  - '*' # Allow all repositories, restrict in production
+
+  # Destination clusters and namespaces
+  destinations:
+  - namespace: application
+    server: https://kubernetes.default.svc
+  - namespace: monitoring
+    server: https://kubernetes.default.svc
+  - namespace: logging
+    server: https://kubernetes.default.svc
+  - namespace: database
+    server: https://kubernetes.default.svc
+
+  # Cluster resource whitelist
+  clusterResourceWhitelist:
+  - group: ''
+    kind: Namespace
+  - group: 'rbac.authorization.k8s.io'
+    kind: ClusterRole
+  - group: 'rbac.authorization.k8s.io'
+    kind: ClusterRoleBinding
+
+  # Namespace resource whitelist
+  namespaceResourceWhitelist:
+  - group: '*'
+    kind: '*'
+
+  # Roles and permissions
+  roles:
+  - name: developer
+    description: Developer access - read and sync
+    policies:
+    - p, proj:gitops-galaxy:developer, applications, get, gitops-galaxy/*, allow
+    - p, proj:gitops-galaxy:developer, applications, sync, gitops-galaxy/*, allow
+    - p, proj:gitops-galaxy:developer, applications, action, gitops-galaxy/*, allow
+    groups:
+    - developers
+
+  - name: admin
+    description: Admin access - full permissions
+    policies:
+    - p, proj:gitops-galaxy:admin, applications, *, gitops-galaxy/*, allow
+    - p, proj:gitops-galaxy:admin, repositories, *, gitops-galaxy/*, allow
+    groups:
+    - admins
+
+    # Sync windows (optional - for production)
+  # syncWindows:
+  # - kind: allow
+  #   schedule: "0 22 * * *" # Allow sync every day at 10 PM
+  #   duration: 1h # Sync allowed for 1 hours
+  #   applications:
+  #   - '*' # Allow all applications, restrict in production

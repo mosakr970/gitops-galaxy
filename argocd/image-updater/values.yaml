@@ -1,0 +1,30 @@
+# ArgoCD Image Updater Config
+config:
+  # ArgoCD server address
+  argocd:
+    serverAddress: argocd-server.argocd.svc.cluster.local
+    insecure: true
+    plaintext: false
+
+  # Registries config
+  registries:
+    - name: local-registry
+      api_url: http://docker-registery.ci-cd.svc.cluster.local:5000
+      insecure: true
+      default: true
+
+  logLevel: info
+
+  metrics:
+    enabled: true
+    service:
+      port: 8081
+
+  # Resources
+  resources:
+    limits:
+      cpu: 200m
+      memory: 256Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi

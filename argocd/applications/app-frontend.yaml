@@ -1,0 +1,50 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: frontend
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: frontend
+    app.kubernetes.io/part-of: gitops-galaxy
+  annotations:
+    argocd-image-updater.argoproj.io/image-list: frontend=10.100.200.100:5000/diagnostic_frontend
+    argocd-image-updater.argoproj.io/frontend.update-strategy: latest
+    argocd-image-updater.argoproj.io/write-back-method: git
+  finalizers:
+  - resources-finalizer.argocd.argoproj.io
+spec:
+  project: gitops-galaxy
+
+  source:
+    repoURL: https://gitea.kood.tech/mohamedsakr/gitops-galaxy.git
+    targetRevision: main
+    path: helm-charts/frontend
+    helm:
+      valueFiles:
+      - ../../environments/dev/frontend-values.yaml
+    
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: application
+
+  # Sync options
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+    - CreateNamespace=true
+    - PrunePropagationPolicy=foreground
+    - PruneLast=true
+    - Validate=true
+    - ApplyOutOfSyncOnly=true # Only update out-of-sync resources
+    - RespectIgnoreDifferences=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+
+  revisionHistoryLimit: 5

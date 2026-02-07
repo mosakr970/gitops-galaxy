@@ -1,0 +1,51 @@
+auth:
+  enablePostgresUser: true
+  postgresPassword: admin123
+  username: admin
+  password: admin123
+  database: appdb
+
+primary:
+  persistence:
+    enabled: true
+    size: 8Gi
+    storageClass: "" # Use default storage class
+  
+  resources:
+    requests:
+      memory: 64Mi
+      cpu: 50m
+    limits:
+      memory: 512Mi
+      cpu: 500m
+  
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9187"
+  
+  service:
+    type: ClusterIP
+    ports:
+      postgresql: 5432
+
+metrics:
+  enabled: true
+  resources:
+    requests:
+      memory: 64Mi
+      cpu: 20m
+    limits:
+      memory: 128Mi
+      cpu: 75m
+
+networkPolicy:
+  enabled: true
+  allowExternal: false
+  allowExternalEgress: true
+  ingressRules:
+    primaryAccessOnlyForm:
+      enabled: true
+      namespaceSelector:
+        matchLabels:
+          name: application
+      podSelector: {}

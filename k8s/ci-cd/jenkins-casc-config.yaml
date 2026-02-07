@@ -1,0 +1,105 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jenkins-casc-config
+  namespace: ci-cd
+data:
+  jenkins.yaml: |
+    jenkins:
+      systemMessage: "Jenkins configured automatically using Configuration as Code plugin"
+      
+      securityRealm:
+        local:
+          allowsSignup: false
+          users:
+            - id: "${JENKINS_ADMIN_ID}"
+              password: "${JENKINS_ADMIN_PASSWORD}"
+      
+      authorizationStrategy:
+        loggedInUsersCanDoAnything:
+          allowAnonymousRead: false
+        
+      clouds:
+        - kubernetes:
+            name: "kubernetes"
+            serverUrl: "https://kubernetes.default"
+            namespace: "ci-cd"
+            jenkinsUrl: "http://jenkins.ci-cd.svc.cluster.local:8080"
+            jenkinsTunnel: "jenkins.ci-cd.svc.cluster.local:50000"
+            credentialsId: ""
+            containerCapStr: "10"
+            connectTimeout: 5
+            readTimeout: 15
+            retentionTimeout: 5
+            maxRequestsPerHostStr: 32
+            skipTlsVerify: true
+            addMasterProxyEnvVars: true
+            podRetention: "never"
+
+    unclassified:
+      location:
+        url: "http://jenkins.ci-cd.svc.cluster.local:8080/"
+        adminAddress: "${SMTP_EMAIL}"
+
+      mailer:
+        smtpHost: "smtp.gmail.com"
+        smtpPort: 587
+        useSsl: false
+        useTls: true
+        authentication:
+          username: "${SMTP_EMAIL}"
+          password: "${SMTP_PASSWORD}"
+        replyToAddress: "${SMTP_EMAIL}"
+        defaultSuffix: ""
+        charset: "UTF-8"
+
+      email-ext:
+        defaultSubject: "Jenkins Notification: ${PROJECT_NAME} - Build #${BUILD_NUMBER} - ${BUILD_STATUS}!"
+        defaultBody: |
+          <p>Build Details:</p>
+          <ul>
+            <li>Project: ${PROJECT_NAME}</li>
+            <li>Build Number: ${BUILD_NUMBER}</li>
+            <li>Status: ${BUILD_STATUS}</li>
+            <li>URL: <a href="${BUILD_URL}">${BUILD_URL}</a></li>
+          </ul>
+        defaultRecipients: "${SMTP_EMAIL}"
+        defaultReplyTo: "${SMTP_EMAIL}"
+        defaultContentType: "text/html"
+
+    credentials:
+      system:
+        domainCredentials:
+          - credentials:
+              - usernamePassword:
+                  id: "gitea-token"
+                  description: "Gitea credentials for repo access"
+                  username: "${GITEA_REPO_EMAIL}"
+                  password: "${GITEA_TOKEN}"
+                  scope: GLOBAL
+
+    jobs:
+      - script: >
+          pipelineJob('${GITEA_REPO_NAME}-pipeline') {
+            description('CI/CD pipeline for ${GITEA_REPO_NAME} project - auto-created by JCasC')
+            
+            triggers {
+              scm('H/2 * * * *')  // Poll SCM every 2 minutes
+            }
+            
+            definition {
+              cpsScm {
+                scm {
+                  git {
+                    remote {
+                      url('https://gitea.kood.tech/mohamedsakr/gitops-galaxy.git')
+                      credentials('gitea-token')
+                    }
+                    branch('*/main')
+                  }
+                }
+                scriptPath('Jenkinsfile')
+              }
+            }
+          }
+          

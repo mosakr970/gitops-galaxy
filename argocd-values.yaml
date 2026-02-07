@@ -1,0 +1,42 @@
+global:
+  domain: argocd.local
+
+server:
+  service:
+    type: LoadBalancer
+  
+  config:
+    repositories: |
+      - type: git
+        url: https://github.com/your-org/gitops-galaxy
+    
+    resource.customizations: |
+      argoproj.io/Application:
+        health.lua: |
+          hs = {}
+          hs.status = "Progressing"
+          hs.message = ""
+          if obj.status ~= nil then
+            if obj.status.health ~= nil then
+              hs.status = obj.status.health.status
+              if obj.status.health.message ~= nil then
+                hs.message = obj.status.health.message
+              end
+            end
+          end
+          return hs
+
+  rbacConfig:
+    policy.default: role:readonly
+    policy.csv: |
+      p, role:image-updater, applications, get, */*, allow
+      p, role:image-updater, applications, update, */*, allow
+      g, image-updater, role:image-updater
+
+configs:
+  params:
+    server.insecure: true
+    application.instanceLabelKey: argocd.argoproj.io/instance
+
+notifications:
+  enabled: true

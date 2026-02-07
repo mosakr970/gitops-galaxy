@@ -1,0 +1,27 @@
+{{- /*
+Create a ConfigMap from a files/.env file included in the chart. The .env file must exist at
+helm-charts/frontend/files/.env. Each non-empty, non-comment line is parsed as KEY=VALUE.
+Enable this by setting `envFromConfigMap: true` in values or your environment-specific values file.
+*/ -}}
+{{- $envContent := .Files.Get "files/.env" | default "" -}}
+{{- if and .Values.envFromConfigMap (ne $envContent "") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "frontend.fullname" . }}-env
+data:
+{{- range $i, $line := splitList "\n" $envContent }}
+  {{- $line := trim $line }}
+  {{- if and (ne $line "") (not (hasPrefix $line "#")) }}
+    {{- $parts := splitList "=" $line }}
+    {{- if gt (len $parts) 1 }}
+      {{- $key := trim (index $parts 0) }}
+      {{- $val := trim (index $parts 1) }}
+  {{ $key }}: {{ $val | quote }}
+    {{- else }}
+      {{- $key := trim (index $parts 0) }}
+  {{ $key }}: ""
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}
