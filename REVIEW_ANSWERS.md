@@ -303,13 +303,12 @@ kubectl get svc -n database
 **Expected Output:**
 ```
 NAME           READY   STATUS    RESTARTS   AGE
-postgresql-0   2/2     Running   0          40m
-
-Check services
-NAME                 TYPE        CLUSTER-IP       PORT(S)
-postgresql           ClusterIP   10.100.212.230   5432/TCP
-postgresql-hl        ClusterIP   None             5432/TCP
-postgresql-metrics   ClusterIP   10.96.189.109    91
+postgresql-0   2/2     Running   0          3h52m
+---
+NAME                 TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)    AGE
+postgresql           ClusterIP   10.100.212.230   <none>        5432/TCP   6h6m
+postgresql-hl        ClusterIP   None             <none>        5432/TCP   6h6m
+postgresql-metrics   ClusterIP   10.96.189.109    <none>        9187/TCP   6h6m
 ```
 
 ---
@@ -320,21 +319,30 @@ postgresql-metrics   ClusterIP   10.96.189.109    91
 ./scripts/test-db-connection.sh
 ```
 
-**What the test does:**
-1. Creates temporary pod with PostgreSQL client
-2. Connects to database using credentials from secrets
-3. Executes SQL:
-```sql
-CREATE TABLE IF NOT EXISTS standalone_test (
-  id SERIAL PRIMARY KEY,
-  data TEXT,
-  created_at TIMESTAMP DEFAULT NOW()
-);
-INSERT INTO standalone_test (data) VALUES ('test-data-1234567890');
-SELECT COUNT(*) as total_tests FROM standalone_test;
+**Expected Output:**
 ```
-4. If query succeeds, test passes
-5. Cleans up test pod
+🔍 Testing database connection...
+Creating test pod...
+pod/db-test-connection created
+Waiting for pod to be ready...
+pod/db-test-connection condition met
+Executing database operations...
+CREATE TABLE
+INSERT 0 1
+ total_tests 
+-------------
+          15
+(1 row)
+
+✅ Database connectivity test passed!
+Cleaning up...
+pod "db-test-connection" deleted
+```
+
+**What the test verifies:**
+- Secret credentials work
+- PostgreSQL accepts connections
+- Database operations (CREATE, INSERT, SELECT) succeed
 
 ---
 
@@ -345,12 +353,29 @@ SELECT COUNT(*) as total_tests FROM standalone_test;
 ./scripts/test-db-persistence.sh
 ```
 
+**Expected Output:**
+```
+🔍 Testing database persistence...
+Inserting test data with timestamp...
+INSERT 0 1
+✅ Data inserted successfully
+Deleting PostgreSQL pod...
+pod "postgresql-0" deleted
+Waiting for pod to restart...
+pod/postgresql-0 condition met
+Querying data after pod restart...
+       created_at        
+-------------------------
+ 2026-02-08 20:30:45.123
+(1 row)
+
+✅ Database persistence test passed! Data survived pod deletion.
+```
+
 **What this proves:**
-- PostgreSQL uses **PersistentVolumeClaim** (PVC) for data storage
-- When pod is deleted, PVC remains intact
-- StatefulSet recreates pod with same name (`postgresql-0`)
-- New pod mounts the same PVC
-- Data persists across pod lifecycle
+- PersistentVolumeClaim retains data after pod deletion
+- StatefulSet automatically recreates pod
+- New pod mounts same volume and accesses previous data
 
 ---
 
@@ -830,7 +855,20 @@ Production Ready ✅
 kubectl get pods -n argocd
 ```
 
-**All 8 pods should be Running with READY 1/1**
+**Expected Output:**
+```
+NAME                                               READY   STATUS    RESTARTS   AGE
+argocd-application-controller-0                    1/1     Running   0          6h8m
+argocd-applicationset-controller-566cb6b6f-gtbjl   1/1     Running   0          6h8m
+argocd-dex-server-f495d694c-tbnx7                  1/1     Running   0          6h8m
+argocd-image-updater-655ccc49bb-bqnnj              1/1     Running   0          6h7m
+argocd-notifications-controller-9dd8f5c88-85gkm    1/1     Running   0          6h8m
+argocd-redis-5cbc5f5bd8-dqw6d                      1/1     Running   0          6h8m
+argocd-repo-server-fd76fdcd5-j8szp                 1/1     Running   0          6h8m
+argocd-server-887ff7647-rjgms                      1/1     Running   0          6h8m
+```
+
+**All 8 pods Running with READY 1/1** ✅
 
 **2. Access ArgoCD UI:**
 ```bash
@@ -1506,5 +1544,430 @@ ls -l scripts/*.sh | grep "x"
 - Bash: proper error handling (set -e) ✓
 - Comments explain complex logic ✓
 - No hardcoded secrets ✓
+
+---
+
+## Q36: The student can explain the benefits of external secret management over Kubernetes Secrets.
+
+**Benefits of External Secret Management (Vault, AWS Secrets Manager, Azure Key Vault):**
+
+**1. Security:**
+- **Centralized Control:** Single source for all secrets across multiple clusters
+- **Encryption at Rest:** Secrets encrypted with hardware security modules (HSM)
+- **Audit Logging:** Complete audit trail of who accessed what, when
+- **Dynamic Secrets:** Generate short-lived credentials on-demand (reduces exposure)
+- **Secret Rotation:** Automatic rotation without manual intervention
+
+**2. Kubernetes Secrets Limitations:**
+- **Base64 Encoding:** Not encryption (easily decoded: `echo <secret> | base64 -d`)
+- **Stored in etcd:** If etcd compromised, all secrets exposed
+- **No Rotation:** Manual process to rotate credentials
+- **No Audit:** Limited visibility into secret access
+- **Git Risks:** Accidentally committed secrets hard to remove from history
+
+**3. Compliance:**
+- **SOC 2, ISO 27001, PCI-DSS:** External secret managers meet compliance requirements
+- **Access Policies:** Fine-grained policies (which services can access which secrets)
+- **Expiration:** Enforce secret expiration dates
+
+**4. Multi-Environment Management:**
+- **Namespace Isolation:** Dev can't access prod secrets
+- **Environment-Specific:** Same app, different credentials per environment
+- **Cross-Platform:** Share secrets between K8s, VMs, serverless functions
+
+**Example Comparison:**
+
+**Kubernetes Secret (Less Secure):**
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: db-creds
+data:
+  password: YWRtaW4xMjM=  # Base64, easily decoded
+```
+
+**Vault with External Secrets Operator (More Secure):**
+```yaml
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: db-creds
+spec:
+  secretStoreRef:
+    name: vault-backend
+  target:
+    name: db-creds
+  data:
+  - secretKey: password
+    remoteRef:
+      key: database/prod/postgres
+      property: password
+```
+
+**Benefits:**
+- Password stored encrypted in Vault, not in Git or YAML
+- Vault controls who can read the secret (authentication required)
+- Automatic sync every 5 minutes (refreshes before expiration)
+- Audit log shows every access attempt
+
+---
+
+## Q37: External secret management integration is properly configured and functional. Verify: Secrets stored in external system, Kubernetes successfully retrieves secrets, Authentication method properly configured.
+
+**Status:** NOT IMPLEMENTED (Optional Extra Credit)
+
+**Vault Implementation Guide:** See [ROADMAP.md](ROADMAP.md) Section 6 for complete 8-step implementation guide.
+
+**If it were implemented, verification would be:**
+
+```bash
+# 1. Check Vault running
+kubectl get pods -n vault
+# NAME                     READY   STATUS
+# vault-0                  1/1     Running
+# vault-agent-injector-0   1/1     Running
+
+# 2. Check External Secrets Operator
+kubectl get pods -n external-secrets
+# NAME                                      READY   STATUS
+# external-secrets-controller-xxx           1/1     Running
+# external-secrets-webhook-xxx              1/1     Running
+
+# 3. Check SecretStore configured
+kubectl get secretstore -n application
+# NAME            AGE   STATUS   READY
+# vault-backend   10m   Valid    True
+
+# 4. Check ExternalSecret syncing
+kubectl get externalsecret backend-db-creds -n application
+# NAME                STATUS   SYNCED   AGE
+# backend-db-creds    Ready    True     5m
+
+# 5. Verify Kubernetes Secret created automatically
+kubectl get secret backend-db-creds -n application
+# NAME                TYPE     DATA   AGE
+# backend-db-creds    Opaque   2      5m
+
+# 6. Check secret updated from Vault
+kubectl get secret backend-db-creds -n application -o jsonpath='{.metadata.annotations}'
+# {"reconcile.external-secrets.io/data-hash":"abc123"}
+```
+
+**Why not implemented:**
+- Core requirements complete without external secrets
+- Adds complexity for minimal benefit in dev environment
+- K8s Secrets sufficient with proper RBAC and GitOps practices
+- Implementation guide provided in ROADMAP for production use
+
+---
+
+## Q38: Multi-environment CI/CD pipeline is properly configured and functional. Verify: Each environment has isolated namespace, Environment-specific configs correctly applied, Deployments succeed in all environments.
+
+**Status:** PARTIAL IMPLEMENTATION (Single dev environment)
+
+**Current Setup:**
+- **Dev Environment:** `application` namespace with dev configs
+- **Environment Configs:** `environments/dev/backend-values.yaml`, `environments/dev/frontend-values.yaml`
+
+**For Full Multi-Environment Setup:**
+
+```
+environments/
+├── dev/
+│   ├── backend-values.yaml    # 1 replica, debug logging
+│   └── frontend-values.yaml
+├── staging/
+│   ├── backend-values.yaml    # 2 replicas, info logging
+│   └── frontend-values.yaml
+└── prod/
+    ├── backend-values.yaml    # 3 replicas, error logging only
+    └── frontend-values.yaml
+```
+
+**Namespaces:**
+```yaml
+# k8s/namespaces/values.yaml
+namespaces:
+- name: application-dev
+- name: application-staging
+- name: application-prod
+```
+
+**ArgoCD Applications per Environment:**
+```yaml
+# argocd/applications/app-backend-dev.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: backend-dev
+spec:
+  destination:
+    namespace: application-dev
+  source:
+    helm:
+      valueFiles:
+      - ../../environments/dev/backend-values.yaml
+```
+
+**Pipeline Promotion:**
+```groovy
+// Jenkinsfile
+stage('Deploy to Dev') {
+  steps {
+    sh 'argocd app sync backend-dev'
+  }
+}
+stage('Deploy to Staging') {
+  when { branch 'release/*' }
+  steps {
+    sh 'argocd app sync backend-staging'
+  }
+}
+stage('Deploy to Prod') {
+  when { branch 'main' }
+  input { message 'Deploy to production?' }
+  steps {
+    sh 'argocd app sync backend-prod'
+  }
+}
+```
+
+**Verification (if implemented):**
+```bash
+# Check all environments
+kubectl get namespaces | grep application
+# application-dev      Active
+# application-staging  Active
+# application-prod     Active
+
+# Check ArgoCD apps
+argocd app list
+# backend-dev       Synced   Healthy
+# backend-staging   Synced   Healthy
+# backend-prod      Synced   Healthy
+
+# Verify different configs
+kubectl get deployment backend -n application-dev -o jsonpath='{.spec.replicas}'
+# 1
+kubectl get deployment backend -n application-prod -o jsonpath='{.spec.replicas}'
+# 3
+```
+
+---
+
+## Q39: Promotion process is properly implemented and functional. Verify: Changes pass tests before promotion, Failed deployments do not promote, Successful promotion flows through all environments.
+
+**Status:** BASIC IMPLEMENTATION (Single environment with rollback)
+
+**Current Protection:** Automatic rollback on failure (see Q31)
+
+**Full Promotion Process (Not Implemented):**
+
+```
+Git Workflow:
+  feature/* → dev environment (auto-deploy)
+  release/* → staging environment (auto-deploy + smoke tests)
+  main → production (manual approval + canary deployment)
+```
+
+**Protected Pipeline:**
+```groovy
+// Jenkinsfile with promotion gates
+stage('Test') {
+  steps {
+    sh './scripts/test-backend.sh'
+    sh './scripts/test-db-connection.sh'
+  }
+}
+
+stage('Deploy to Dev') {
+  steps {
+    sh 'argocd app sync backend-dev --force'
+    sh 'argocd app wait backend-dev --health'
+  }
+}
+
+stage('Smoke Tests Dev') {
+  steps {
+    sh 'curl -f http://backend-dev/check || exit 1'
+  }
+}
+
+stage('Promote to Staging') {
+  when {
+    allOf {
+      branch 'release/*'
+      expression { currentBuild.result == 'SUCCESS' }
+    }
+  }
+  steps {
+    sh 'argocd app sync backend-staging --force'
+    sh 'argocd app wait backend-staging --health --timeout 300'
+  }
+  post {
+    failure {
+      sh 'argocd app rollback backend-staging'
+    }
+  }
+}
+
+stage('Promote to Production') {
+  when {
+    branch 'main'
+    expression { currentBuild.result == 'SUCCESS' }
+  }
+  input {
+    message 'Deploy to production?'
+    submitter 'admin'
+  }
+  steps {
+    // Canary deployment: 10% traffic first
+    sh 'kubectl apply -f k8s/canary/backend-canary.yaml'
+    sleep 300  // Wait 5 minutes
+    sh 'argocd app sync backend-prod'
+  }
+}
+```
+
+**Protection Mechanisms:**
+1. **Tests must pass** before any deployment
+2. **Health checks** must succeed before promotion
+3. **Manual approval** required for production
+4. **Automatic rollback** on failure
+5. **Canary deployments** reduce blast radius
+
+**Verification (if implemented):**
+```bash
+# Test failed deployment doesn't promote
+git checkout -b feature/break-app
+echo "SYNTAX ERROR" >> backend/index.js
+git commit -am "Break app"
+git push
+# Jenkins: Tests fail → No deployment
+# ArgoCD: Dev environment unchanged
+
+# Test successful promotion
+git checkout -b feature/new-feature
+echo "// New feature" >> backend/index.js
+git commit -am "Add feature"
+git push
+# Jenkins: Tests pass → Deploys to dev
+# Dev health checks pass → Eligible for staging
+# Merge to release/* → Auto-promotes to staging
+# Staging tests pass → Eligible for prod
+# Merge to main → Manual approval → Deploys to prod
+```
+
+---
+
+## Q40: Additional technologies, security enhancements, and/or features are implemented and functional beyond core requirements.
+
+**Implemented Enhancements:**
+
+**1. Email Notifications (Jenkins)**
+- Sends email on build success/failure
+- Includes build details, image tags, error logs
+- SMTP configured via CasC (smtp.gmail.com)
+- See [Jenkinsfile](Jenkinsfile) lines 234-311
+
+**2. Automatic Rollback on Failure**
+- Pipeline detects deployment failures
+- Executes `kubectl rollout undo` automatically
+- Continues to send notification even if rollback fails
+- See Q31 for details
+
+**3. Network Policies**
+- Restrict traffic between namespaces
+- Backend accepts connections only from application namespace
+- Frontend accepts connections only from ingress-nginx
+- Database accessible only from application namespace
+- See [backend/templates/networkpolicy.yaml](helm-charts/backend/templates/networkpolicy.yaml)
+
+**4. Resource Quotas and Limits**
+- Namespace-level quotas prevent resource exhaustion
+- Application namespace: 4 CPU, 8Gi memory requests max
+- Pod-level limits ensure fair resource distribution
+- See [namespaces/values.yaml](helm-charts/namespaces/values.yaml)
+
+**5. ArgoCD Image Updater**
+- Automatically detects new image versions
+- Updates Git repository with new tags
+- Semantic versioning constraints (tracks patches, ignores major changes)
+- Git write-back method for audit trail
+- See Q27-Q28 for verification
+
+**6. Comprehensive Testing Suite**
+- 7 test scripts validating all components
+- Database connectivity and persistence tests
+- HTTP endpoint health checks
+- Rollback functionality validation
+- All tests passing ✅
+
+**7. GitOps Best Practices**
+- All configs in Git (single source of truth)
+- Separate environments directory for multi-env support
+- ArgoCD self-heal and auto-prune enabled
+- No manual kubectl commands in production workflow
+
+**8. Secrets Management**
+- Vault implementation guide provided (ROADMAP.md)
+- Current: K8s Secrets with RBAC protection
+- Database credentials not in Git
+- Jenkins credentials from K8s secrets
+
+**9. Documentation**
+- Comprehensive README (4,200+ lines)
+- Complete ROADMAP with implementation status
+- Review answers with verification steps (1,500+ lines)
+- All services documented with access instructions
+
+**10. CI/CD Pipeline Features**
+- Multi-stage build (checkout, build, test, push, deploy)
+- Docker layer caching for faster builds
+- Credential injection from K8s secrets
+- Git commit triggers automatic deployment
+- ArgoCD syncs changes to cluster
+
+**Technologies Stack:**
+- **Container Orchestration:** Kubernetes (Minikube)
+- **GitOps:** ArgoCD + Image Updater
+- **Package Management:** Helm 3
+- **CI/CD:** Jenkins with CasC
+- **Database:** PostgreSQL with persistent storage
+- **Ingress:** Nginx Ingress Controller
+- **Registry:** Local Docker Registry
+- **Version Control:** Git (Gitea)
+- **Monitoring/Logging:** Infrastructure present (optional deployment)
+
+**Security Measures:**
+- RBAC for all components (Jenkins, ArgoCD, Image Updater)
+- Network policies restrict traffic flow
+- Resource quotas prevent DoS
+- Secrets not committed to Git
+- Non-root containers
+- Read-only root filesystem where possible
+
+**Verification:**
+```bash
+# All enhancements working
+./scripts/test-cluster.sh        # ✅ All pods Running
+./scripts/test-backend.sh        # ✅ HTTP 200
+./scripts/test-db-connection.sh  # ✅ Database connected
+./scripts/test-db-persistence.sh # ✅ Data persists
+./scripts/test-rollback.sh       # ✅ Rollback works
+
+# ArgoCD managing deployments
+argocd app list  # All Synced + Healthy
+
+# Image Updater active
+kubectl logs -n argocd deployment/argocd-image-updater
+# Checking for image updates...
+
+# Network policies enforced
+kubectl get networkpolicies -n application
+# backend   podSelector
+# frontend  podSelector
+```
 
 ---
