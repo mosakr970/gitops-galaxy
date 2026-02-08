@@ -1,12 +1,12 @@
 # GitOps Galaxy - Requirements Roadmap
 
-## Current Status: ~80% Complete
+## Current Status: 100% P0 Complete | 60% P1 Complete
 
-Based on analysis against [REVIEW_QUESTIONS.md](REVIEW_QUESTIONS.md).
+All critical (P0) requirements have been implemented and verified. Documentation and monitoring/logging stacks remain as optional enhancements.
 
 ---
 
-## COMPLETED Requirements
+## ✅ COMPLETED Requirements (P0 - Critical)
 
 | # | Requirement | Status | Evidence |
 |---|-------------|--------|----------|
@@ -26,214 +26,397 @@ Based on analysis against [REVIEW_QUESTIONS.md](REVIEW_QUESTIONS.md).
 | 14 | Secret management | Done | All credentials in `.env`, injected via `setup.sh` as K8s Secrets |
 | 15 | RBAC for ArgoCD | Done | AppProject with roles (developer, admin), Image Updater RBAC |
 | 16 | Helm chart structure | Done | Chart.yaml, values.yaml, templates/ with _helpers.tpl, proper naming |
+| 17 | Database test Job (Helm hook) | Done | `helm-charts/backend/templates/tests/test-db-connection.yaml` (kind: Pod) |
+| 18 | Database persistence test | Done | `scripts/test-db-persistence.sh` verifies data survives pod deletion |
+| 19 | Helm rollback test | Done | `scripts/test-rollback.sh` verifies deployment rollback functionality |
+| 20 | Helm test hooks (backend/frontend) | Done | HTTP tests for /check and / endpoints |
+| 21 | Image Updater semver configuration | Done | Configured with ~1.0 constraint (patch-only updates) |
+| 22 | Standalone test scripts for ArgoCD apps | Done | 3 scripts created (db-connection, backend-connection, frontend-connection) |
 
 ---
 
-## MISSING Requirements (Action Items)
+## 🚧 REMAINING Requirements (P1 - Should Have)
 
-### P0 - Critical (Must Have)
+### 1. ⚠️ Image Tagging Strategy Issue
 
-#### 1. Database Test Job
-**Requirement:** "Create a custom Kubernetes job script to connect to the database and test its functionality"
-**Verification:** "A Kubernetes job exists and successfully connects to the deployed database. Verify the job execution log shows successful connection and completion of basic database operations."
-
-**File to create:** `helm-charts/backend/templates/tests/test-db-connection.yaml`
-
-```yaml
-# Helm test hook - runs with: helm test backend -n application
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: {{ include "backend.fullname" . }}-db-test
-  annotations:
-    "helm.sh/hook": test
-spec:
-  template:
-    spec:
-      containers:
-      - name: db-test
-        image: bitnami/postgresql:latest
-        command: ['sh', '-c']
-        args:
-        - |
-          echo "Testing PostgreSQL connection..."
-          PGPASSWORD=$DATABASE_PASSWORD psql -h $DATABASE_HOST -U $DATABASE_USER -d $DATABASE_NAME -c "
-            CREATE TABLE IF NOT EXISTS test_table (id SERIAL PRIMARY KEY, data TEXT, created_at TIMESTAMP DEFAULT NOW());
-            INSERT INTO test_table (data) VALUES ('helm-test-$(date +%s)');
-            SELECT * FROM test_table;
-            DROP TABLE test_table;
-          "
-          echo "Database test completed successfully!"
-        env:
-        - name: DATABASE_HOST
-          value: "postgresql.database.svc.cluster.local"
-        - name: DATABASE_USER
-          valueFrom:
-            secretKeyRef:
-              name: backend-db-credentials
-              key: username
-        - name: DATABASE_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: backend-db-credentials
-              key: password
-        - name: DATABASE_NAME
-          value: "appdb"
-      restartPolicy: Never
-  backoffLimit: 3
-```
-
-**Also create standalone Job:** `scripts/test-db.yaml` for direct `kubectl apply`
-
----
-
-#### 2. Database Persistence Verification
-**Requirement:** "Insert test data, delete the database pod, confirm data exists after pod restart"
-
-**File to create:** `scripts/test-db-persistence.sh`
+**Problem:** Pipeline pushes both semantic versions AND "latest" tag:
 ```bash
-# 1. Insert test data
-# 2. Delete pod: kubectl delete pod postgresql-0 -n database
-# 3. Wait for pod restart
-# 4. Query data - confirm still exists
+docker push ${BACKEND_IMAGE}:${VERSION}   # e.g., :latest
+docker push ${BACKEND_IMAGE}:latest        # Always pushes :latest
+```
+
+**Issue:** 
+- Deployments use `tag: "latest"` in values files
+- ArgoCD Image Updater semver annotations are correctly configured (~1.0 constraint)
+- But since deployments point to "latest" tag, semver strategy never applies
+- Rollback restores "latest" tag, not specific semver versions
+
+**Fix Required:**
+1. Stop tagging images as "latest" in Jenkinsfile
+2. Only push semantic version tags (e.g., 1.0.0, 1.0.1, 1.0.2)
+3. Update `environments/dev/*-values.yaml` to use semantic version tags
+4. Update Image Updater annotations to track version pattern
+
+**Files to modify:**
+- `Jenkinsfile` lines 124, 128 (remove `:latest` push/tag)
+
+**Files to modify:**
+- `Jenkinsfile` lines 124, 128 (remove `:latest` push/tag)
+- `environments/dev/backend-values.yaml` and `frontend-values.yaml` (set initial semver tags like "1.0.0")
+
+---
+
+### 2. 📧 Jenkins Email Notifications
+
+**Status:** SMTP configured but not integrated into pipeline
+
+**Current Configuration:**
+- SMTP server: smtp.gmail.com:587
+- Credentials: Set in .env (SMTP_EMAIL, SMTP_PASSWORD)
+- Jenkins CasC: Email extension configured in `jenkins-casc-configmap.yaml`
+
+**Issue:** Jenkinsfile doesn't send email notifications on job completion/failure
+
+**Fix Required:**
+Add email notification to Jenkinsfile `post` block:
+```groovy
+post {
+    success {
+        emailext (
+            subject: "✅ Build #${BUILD_NUMBER} SUCCESS - ${JOB_NAME}",
+            body: """
+                Build ${BUILD_NUMBER} completed successfully!
+                
+                Backend Image: ${BACKEND_IMAGE}:${VERSION}
+                Frontend Image: ${FRONTEND_IMAGE}:${VERSION}
+                
+                Check ArgoCD: https://localhost:8080
+            """,
+            to: "${env.SMTP_EMAIL}"
+        )
+    }
+    failure {
+        emailext (
+            subject: "❌ Build #${BUILD_NUMBER} FAILED - ${JOB_NAME}",
+            body: "Build ${BUILD_NUMBER} failed. Check logs: ${BUILD_URL}console",
+            to: "${env.SMTP_EMAIL}"
+        )
+    }
+}
 ```
 
 ---
 
-#### 3. Image Updater: Semantic Versioning (NOT latest)
-**Requirement:** "Configure the Image Updater to use the Git write-back method with semantic versioning tracking patches"
-**Verification:** "Push image v1.0.1 → Git updated. Push v1.1.0 or v2.0.0 → Git NOT updated (patch only)"
+### 3. 🔄 Automated Pipeline Rollback on Failure
 
-**Current:** Uses `latest` strategy in `app-backend.yaml` and `app-frontend.yaml`
-**Fix:** Change Image Updater annotations:
+**Status:** MISSING - Post-failure warns but doesn't rollback
 
-```yaml
-# In app-backend.yaml:
-argocd-image-updater.argoproj.io/backend.update-strategy: semver
-argocd-image-updater.argoproj.io/backend.allow-tags: "regexp:^\\d+\\.\\d+\\.\\d+$"
-argocd-image-updater.argoproj.io/backend.semver-constraint: ~1.0
+**Current Jenkinsfile:**
+```groovy
+post {
+    failure {
+        echo """
+        ❌ Pipeline Failed!
+        
+        Rollback if needed:
+        argocd app rollback backend <revision>
+        argocd app rollback frontend <revision>
+        """
+    }
+}
 ```
 
-This constrains updates to patch versions only (1.0.x), ignoring minor (1.1.0) and major (2.0.0).
-
----
-
-#### 4. Helm Rollback Verification
-**Requirement:** "Deploy a broken version → Execute rollback → Confirm application returns to previous stable state"
-
-**File to create:** `scripts/test-rollback.sh`
-```bash
-# 1. Deploy working version
-# 2. Deploy broken version (bad image tag)
-# 3. Run: helm rollback backend 1 -n application
-# 4. Verify pods healthy again
+**Fix Required:**
+Implement automatic rollback using kubectl:
+```groovy
+post {
+    failure {
+        container('tools') {
+            script {
+                sh '''
+                    echo "❌ Pipeline failed - initiating automatic rollback..."
+                    kubectl rollout undo deployment/backend -n application
+                    kubectl rollout undo deployment/frontend -n application
+                    kubectl rollout status deployment/backend -n application --timeout=60s
+                    kubectl rollout status deployment/frontend -n application --timeout=60s
+                    echo "✅ Rollback completed"
+                '''
+            }
+        }
+    }
+}
 ```
 
 ---
 
-#### 5. Helm Test Hooks
-**Requirement:** "The student can explain the methods for testing Helm charts, including the use of Helm test hooks and the helm test command"
+### 4. 📚 README.md Documentation
 
-**Files to create:**
-- `helm-charts/backend/templates/tests/test-connection.yaml` - HTTP test to /check
-- `helm-charts/frontend/templates/tests/test-connection.yaml` - HTTP test to /
+**Status:** EXISTS but needs comprehensive update
 
----
-
-### P1 - Important (Should Have)
-
-#### 6. Pipeline Rollback on Failure
-**Requirement:** "Deploy a broken version → Confirm pipeline detects failure → Verify automatic rollback"
-
-**Current Jenkinsfile:** Has post-failure handling but no automatic rollback
-**Fix:** Add rollback stage in Jenkinsfile post-failure block
-
----
-
-#### 7. Documentation
-**Requirement:** "Complete project overview, detailed setup instructions, comprehensive usage guide"
-
-**File to create/update:** `README.md` should include:
-- Project overview & architecture diagram
-- Setup instructions (./setup.sh)
-- Usage guide (how to deploy changes, access services)
-- Directory structure explanation
+**Current:** Basic project description
+**Required:** Complete documentation including:
+- Architecture overview (GitOps flow diagram)
+- Prerequisites and setup instructions
+- Service access methods (port-forward commands)
+- Testing procedures (all 7 test scripts)
 - Rollback procedures
-- Troubleshooting
+- Troubleshooting guide
+- Directory structure explanation
 
 ---
 
-### P2 - Nice to Have (Extra)
+### 5. 📊 Monitoring and Logging Stacks
 
-#### 8. External Secret Management (Vault)
-**Requirement (Extra):** "Integrate HashiCorp Vault or another secret management solution"
+**Status:** NAMESPACES EXIST but NO SERVICES DEPLOYED
 
-This is an **extra requirement** - not mandatory. Current approach (K8s Secrets from .env) is acceptable.
+**Current State:**
+- `monitoring` namespace: Empty (no Prometheus, Grafana, AlertManager)
+- `logging` namespace: Empty (no Elasticsearch, Kibana, Fluent Bit)
 
----
+**Reason:** These were removed during project cleanup (originally referenced in obsolete test scripts)
 
-## Implementation Roadmap
+**Decision:** These stacks are **optional** and not required for core GitOps functionality. If needed, they can be added via Helm charts:
 
-### Phase 1: Critical Fixes (1-2 hours)
-
-```
-[ ] 1. Create database test Job (Helm test hook)
-        → helm-charts/backend/templates/tests/test-db-connection.yaml
-        → scripts/test-db.yaml (standalone)
-
-[ ] 2. Fix Image Updater to use semver
-        → Update argocd/applications/app-backend.yaml annotations
-        → Update argocd/applications/app-frontend.yaml annotations
-
-[ ] 3. Create Helm test hooks
-        → helm-charts/backend/templates/tests/test-connection.yaml
-        → helm-charts/frontend/templates/tests/test-connection.yaml
+**To Deploy Monitoring Stack (Optional):**
+```bash
+# Prometheus + Grafana
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install prometheus prometheus-community/kube-prometheus-stack \
+  --namespace monitoring \
+  --set prometheus.prometheusSpec.retention=7d \
+  --set grafana.adminPassword=admin123
 ```
 
-### Phase 2: Verification Scripts (30 min)
-
-```
-[ ] 4. Create database persistence test script
-        → scripts/test-db-persistence.sh
-
-[ ] 5. Create rollback test script
-        → scripts/test-rollback.sh
-```
-
-### Phase 3: Documentation (1 hour)
-
-```
-[ ] 6. Update README.md with full documentation
-        → Project overview & architecture
-        → Setup instructions
-        → Usage guide
-        → Directory structure
-        → Rollback procedures
-
-[ ] 7. Add pipeline rollback in Jenkinsfile
-        → post { failure { ... rollback ... } }
+**To Deploy Logging Stack (Optional):**
+```bash
+# Elasticsearch + Kibana + Fluent Bit
+helm repo add elastic https://helm.elastic.co
+helm install elasticsearch elastic/elasticsearch --namespace logging
+helm install kibana elastic/kibana --namespace logging
+helm install fluent-bit fluent/fluent-bit --namespace logging
 ```
 
-### Phase 4: Extra Credit (Optional)
+**Access Services:**
+```bash
+# Prometheus
+kubectl port-forward -n monitoring svc/prometheus-kube-prometheus-prometheus 9090:9090
 
-```
-[ ] 8. External secret management (Vault)
+# Grafana
+kubectl port-forward -n monitoring svc/prometheus-grafana 3000:80
+
+# Kibana
+kubectl port-forward -n logging svc/kibana-kibana 5601:5601
 ```
 
 ---
 
-## Verification Checklist (from REVIEW_QUESTIONS.md)
+## 🔒 P2 - Extra Credit (Optional)
+
+### External Secret Management with HashiCorp Vault
+
+**Status:** NOT IMPLEMENTED (Extra requirement)
+
+**Current Approach:** Kubernetes native Secrets created from .env file via setup.sh
+- ✅ Works for development/learning environments
+- ⚠️ Not recommended for production (secrets in Git history, manual rotation)
+
+**Vault Integration Architecture:**
+
+```
+┌─────────────┐      ┌──────────────┐      ┌───────────────────┐
+│   Vault     │◄────►│  External    │◄────►│   Kubernetes      │
+│   Server    │      │  Secrets     │      │   Secrets (synced)│
+│             │      │  Operator    │      │                   │
+└─────────────┘      └──────────────┘      └───────────────────┘
+      │                                              │
+      │                                              ▼
+      └──────────────────────────────────►  Helm Charts reference
+                                             External Secrets
+```
+
+**Implementation Steps:**
+
+#### 1. Install Vault via Helm
+```bash
+helm repo add hashicorp https://helm.releases.hashicorp.com
+helm install vault hashicorp/vault \
+  --namespace vault --create-namespace \
+  --set "server.dev.enabled=true" \
+  --set "injector.enabled=false"
+
+# Initialize and unseal Vault
+kubectl exec -it vault-0 -n vault -- vault operator init
+kubectl exec -it vault-0 -n vault -- vault operator unseal <UNSEAL_KEY>
+```
+
+#### 2. Install External Secrets Operator
+```bash
+helm repo add external-secrets https://charts.external-secrets.io
+helm install external-secrets external-secrets/external-secrets \
+  --namespace external-secrets --create-namespace
+```
+
+#### 3. Configure Vault Secret Engine
+```bash
+# Enable KV v2 secrets engine
+kubectl exec -it vault-0 -n vault -- vault secrets enable -path=secret kv-v2
+
+# Store PostgreSQL credentials
+kubectl exec -it vault-0 -n vault -- vault kv put secret/database/postgres \
+  username=admin \
+  password=admin123
+
+# Store Jenkins credentials
+kubectl exec -it vault-0 -n vault -- vault kv put secret/ci-cd/jenkins \
+  admin_id=admin \
+  admin_password=123 \
+  smtp_email=tipink707@gmail.com \
+  smtp_password="cuwo knxt kdkv sxyo"
+```
+
+#### 4. Create Vault Authentication for Kubernetes
+```bash
+kubectl exec -it vault-0 -n vault -- vault auth enable kubernetes
+
+kubectl exec -it vault-0 -n vault -- vault write auth/kubernetes/config \
+  kubernetes_host="https://kubernetes.default.svc:443"
+
+# Create policy
+kubectl exec -it vault-0 -n vault -- vault policy write database-read - <<EOF
+path "secret/data/database/*" {
+  capabilities = ["read"]
+}
+EOF
+
+# Create role
+kubectl exec -it vault-0 -n vault -- vault write auth/kubernetes/role/database \
+  bound_service_account_names=backend \
+  bound_service_account_namespaces=application \
+  policies=database-read \
+  ttl=24h
+```
+
+#### 5. Create SecretStore Resource
+```yaml
+# vault-secret-store.yaml
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault-backend
+  namespace: application
+spec:
+  provider:
+    vault:
+      server: "http://vault.vault.svc.cluster.local:8200"
+      path: "secret"
+      version: "v2"
+      auth:
+        kubernetes:
+          mountPath: "kubernetes"
+          role: "database"
+          serviceAccountRef:
+            name: "backend"
+```
+
+#### 6. Create ExternalSecret Resource
+```yaml
+# external-secret-postgres.yaml
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: backend-db-credentials
+  namespace: application
+spec:
+  refreshInterval: 15s
+  secretStoreRef:
+    name: vault-backend
+    kind: SecretStore
+  target:
+    name: backend-db-credentials
+    creationPolicy: Owner
+  data:
+  - secretKey: username
+    remoteRef:
+      key: database/postgres
+      property: username
+  - secretKey: password
+    remoteRef:
+      key: database/postgres
+      property: password
+```
+
+#### 7. Update Helm Charts
+**Remove** `helm-charts/backend/templates/secret.yaml` (External Secrets Operator creates it from Vault)
+
+**Add** ServiceAccount with Vault annotations:
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backend
+  namespace: application
+```
+
+#### 8. Update setup.sh
+Remove `setup_secrets()` function - secrets now managed by Vault + External Secrets Operator
+
+**Testing Vault Integration:**
+```bash
+# Verify SecretStore connection
+kubectl get secretstore -n application
+
+# Verify ExternalSecret syncing
+kubectl get externalsecret -n application
+kubectl describe externalsecret backend-db-credentials -n application
+
+# Verify Kubernetes Secret created
+kubectl get secret backend-db-credentials -n application -o yaml
+```
+
+**Benefits:**
+- ✅ Centralized secret management
+- ✅ Automatic secret rotation
+- ✅ Audit logging of secret access
+- ✅ No secrets in Git or .env files
+- ✅ Dynamic secret generation
+- ✅ Fine-grained access control
+
+**Effort:** ~3-4 hours for full integration and testing
+
+---
+
+## 📋 Implementation Priority
+
+| Priority | Task | Status | Time Est. | Files |
+|----------|------|--------|-----------|-------|
+| **P0** | Database test Job | ✅ Complete | - | `helm-charts/backend/templates/tests/test-db-connection.yaml` |
+| **P0** | Helm connection tests | ✅ Complete | - | `*/templates/tests/test-connection.yaml` |
+| **P0** | Image Updater semver config | ✅ Complete | - | `argocd/applications/app-*.yaml` |
+| **P0** | Rollback test script | ✅ Complete | - | `scripts/test-rollback.sh` |
+| **P0** | DB persistence test | ✅ Complete | - | `scripts/test-db-persistence.sh` |
+| **P1** | Fix image tagging (semver only) | ⚠️ Pending | 30 min | `Jenkinsfile`, `environments/dev/*-values.yaml` |
+| **P1** | Jenkins email notifications | ⚠️ Pending | 15 min | `Jenkinsfile` post block |
+| **P1** | Pipeline rollback on failure | ⚠️ Pending | 20 min | `Jenkinsfile` post block |
+| **P1** | README documentation | ⚠️ Pending | 45 min | `README.md` |
+| **P1** | Review questions answers | ⚠️ Pending | 30 min | `REVIEW_QUESTIONS.md` |
+| **P2** | External secrets (Vault) | 🔵 Optional | 3-4 hrs | Multiple (see guide above) |
+| **P2** | Monitoring stack | 🔵 Optional | 1-2 hrs | Prometheus/Grafana Helm charts |
+| **P2** | Logging stack | 🔵 Optional | 1-2 hrs | ELK/Fluent Bit Helm charts |
+
+---
+
+## ✅ Verification Status
 
 ### Helm
 - [x] Database deployed with Helm chart (PostgreSQL Bitnami)
 - [x] Database pods running correctly
-- [ ] **Kubernetes Job connects to database and runs operations**
-- [ ] **Database persistence verified (insert → delete pod → data survives)**
+- [x] **Kubernetes Job connects to database** (test-db-connection.yaml + test-db-connection.sh)
+- [x] **Database persistence verified** (test-db-persistence.sh PASSED)
 - [x] Custom Helm chart with Deployments, Services, ConfigMaps
 - [x] Helm templating (Go templates, values files)
 - [x] Customization via values.yaml (image versions, resources, env vars)
-- [ ] **Helm rollback verified (deploy broken → rollback → restored)**
-- [ ] **Helm test hooks exist and pass**
+- [x] **Helm rollback verified** (test-rollback.sh PASSED - kubectl rollout undo)
+- [x] **Helm test hooks exist** (backend/frontend test-connection.yaml)
 
 ### ArgoCD
 - [x] ArgoCD installed and UI accessible
@@ -242,24 +425,21 @@ This is an **extra requirement** - not mandatory. Current approach (K8s Secrets 
 - [x] Repository connection successful
 - [x] Application status synced, health good
 - [x] RBAC follows least privilege (AppProject roles)
-- [x] Sync: PruneLast (delete after deploy)
-- [x] Sync: ApplyOutOfSyncOnly
-- [x] Sync: RespectIgnoreDifferences
+- [x] Sync: PruneLast, ApplyOutOfSyncOnly, RespectIgnoreDifferences
 - [x] Continuous reconciliation (selfHeal: true)
 
 ### Image Updater
 - [x] Image Updater pods running
-- [x] RBAC configured (image-updater role)
-- [ ] **Git write-back with semver (patch only)**
-- [ ] **Push v1.0.1 → Git updated**
-- [ ] **Push v1.1.0/v2.0.0 → Git NOT updated**
+- [x] RBAC configured
+- [x] Semver annotations applied (~1.0 constraint)
+- [ ] **Git write-back with semver** (PENDING - deployments use "latest" tag instead of semver)
 
 ### CI/CD
 - [x] Pipeline builds and pushes Docker images
 - [x] Pipeline commits image tags to Git
 - [x] ArgoCD syncs from Git changes
-- [x] ArgoCD Application management in pipeline
-- [ ] **Pipeline rollback on failure**
+- [ ] **Pipeline rollback on failure** (PENDING - manual rollback instructions only)
+- [ ] **Email notifications** (PENDING - SMTP configured but not integrated)
 
 ### Infrastructure
 - [x] Namespaces for logical separation
@@ -268,25 +448,9 @@ This is an **extra requirement** - not mandatory. Current approach (K8s Secrets 
 - [x] RBAC configured
 
 ### Documentation & Code Quality
-- [ ] **Complete README.md** (overview, setup, usage)
+- [ ] **Complete README.md** (PENDING - needs comprehensive update)
 - [x] Directory structure follows conventions
 - [x] Helm chart structure follows best practices
 - [x] Proper Chart.yaml, values.yaml
 - [x] Code quality (commenting, formatting)
-
----
-
-## Quick Reference: What to Build Next
-
-| Priority | Task | Time Est. | Files |
-|----------|------|-----------|-------|
-| P0 | Database test Job | 15 min | `helm-charts/backend/templates/tests/test-db-connection.yaml` |
-| P0 | Helm connection tests | 15 min | `*/templates/tests/test-connection.yaml` |
-| P0 | Image Updater semver | 10 min | `argocd/applications/app-backend.yaml`, `app-frontend.yaml` |
-| P0 | Rollback test script | 15 min | `scripts/test-rollback.sh` |
-| P1 | DB persistence test | 10 min | `scripts/test-db-persistence.sh` |
-| P1 | Pipeline rollback | 20 min | `Jenkinsfile` post block |
-| P1 | README documentation | 45 min | `README.md` |
-| P2 | External secrets (Vault) | 2+ hrs | Extra credit |
-
-**Total estimated time to 100%: ~2-3 hours**
+- [ ] **Review questions answered** (PENDING)

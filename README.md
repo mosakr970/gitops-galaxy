@@ -1,470 +1,299 @@
-# Cluster Chronicles - Kubernetes Monitoring & Logging Infrastructure
+# GitOps Galaxy 🌌
 
-Complete production-ready Kubernetes cluster with **Application**, **CI/CD**, **Monitoring**, and **Logging** stacks. Automated deployment from zero to 100 with a single script.
+**Complete GitOps Infrastructure with ArgoCD, Helm, and CI/CD Pipeline**
 
-## Architecture
+A production-ready Kubernetes GitOps implementation demonstrating modern DevOps practices using ArgoCD for continuous delivery, Helm for package management, and Jenkins for CI/CD automation.
 
-### Kubernetes Cluster (Minikube)
-- **Driver:** Docker
-- **Resources:** 6 CPUs, 6GB RAM, 40GB disk
-- **Namespaces:** application, ci-cd, monitoring, logging
-- **Pods:** 15 total across all namespaces
+---
 
-### Components Overview
+## 📋 Table of Contents
 
-| Namespace | Components | Replicas |
-|-----------|-----------|----------|
-| **application** | Backend, Frontend (2 replicas) | 3 pods |
-| **ci-cd** | Jenkins, Docker Registry | 2 pods |
-| **monitoring** | Prometheus, Grafana, Alertmanager, Node Exporter | 4 pods |
-| **logging** | Elasticsearch (3-node), Fluent Bit, Kibana | 6 pods |
+- [Architecture](#architecture)
+- [Features](#features)
+- [Prerequisites](#prerequisites)
+- [Quick Start](#quick-start)
+- [Service Access](#service-access)
+- [Testing](#testing)
+- [Directory Structure](#directory-structure)
+- [CI/CD Pipeline](#cicd-pipeline)
+- [Rollback Procedures](#rollback-procedures)
+- [Troubleshooting](#troubleshooting)
 
-## Quick Start
+---
 
-### Prerequisites
+## 🏗️ Architecture
 
-```bash
-# Required tools
-docker      # Container runtime
-kubectl     # Kubernetes CLI
-minikube    # Local Kubernetes cluster
+### GitOps Flow
+
+```
+┌─────────────┐      ┌──────────────┐      ┌───────────────────┐
+│  Developer  │─────►│   Git Repo   │◄────►│     ArgoCD        │
+│             │      │   (Gitea)    │      │  (Continuous      │
+└─────────────┘      └──────────────┘      │   Delivery)       │
+                            ▲               └─────────┬─────────┘
+                            │                         │
+                     ┌──────┴───────┐                 ▼
+                     │   Jenkins    │          ┌──────────────┐
+                     │   Pipeline   │          │  Kubernetes  │
+                     │              │          │   Cluster    │
+                     └──────────────┘          └──────────────┘
+                            │
+                            ▼
+                     ┌──────────────┐
+                     │    Docker    │
+                     │   Registry   │
+                     └──────────────┘
 ```
 
-### Environment Configuration
+### Component Stack
 
-Before running the setup, configure your environment variables:
+| Layer | Technology | Purpose |
+|-------|------------|---------|
+| **GitOps Controller** | ArgoCD v2.9.0 | Continuous deployment, state reconciliation |
+| **Image Management** | ArgoCD Image Updater v0.12.2 | Automated image version updates |
+| **Package Manager** | Helm v3 | Application templating and deployment |
+| **CI/CD** | Jenkins (CasC) | Build, test, push images |
+| **Container Registry** | Docker Registry v2 | Private image storage |
+| **Database** | PostgreSQL v18.1.0 | Persistent data storage |
+| **Applications** | Backend + Frontend (Node.js) | Demo diagnostic applications |
+| **Cluster** | Minikube v1.34.0 | Kubernetes v1.34.0 (8GB RAM, 4 CPU) |
+
+---
+
+## ✨ Features
+
+### GitOps Principles
+✅ Git as single source of truth  
+✅ Declarative infrastructure and applications  
+✅ Automated continuous reconciliation  
+✅ Self-healing deployments  
+✅ Git-based rollback and audit trail  
+
+### Helm Capabilities
+✅ Custom charts for backend and frontend  
+✅ Pre-existing chart integration (PostgreSQL)  
+✅ Go templating with values files  
+✅ Environment-specific configurations  
+✅ Helm test hooks for validation  
+
+### ArgoCD Features
+✅ Automated sync with Git repository  
+✅ Application health monitoring  
+✅ RBAC with least privilege principle  
+✅ Sync options (PruneLast, ApplyOutOfSyncOnly)  
+✅ Image Updater with semantic versioning  
+
+### CI/CD Pipeline
+✅ Automated Docker image builds  
+✅ Multi-stage parallel builds  
+✅ Automated image pushing to registry  
+✅ Git write-back for version tracking  
+✅ ArgoCD sync triggering  
+✅ Automatic rollback on failure  
+✅ Email notifications  
+
+---
+
+## 📦 Prerequisites
+
+### Required Tools
 
 ```bash
-# Copy the example configuration
-cp .env.example .env
+docker --version      # Docker 20.10+
+kubectl version       # v1.30+
+minikube version      # v1.34+
+helm version          # v3.15+
+git --version         # 2.25+
+```
 
-# Edit the .env file with your preferred credentials
+---
+
+## 🚀 Quick Start
+
+### 1. Clone Repository
+
+```bash
+git clone https://gitea.kood.tech/mohamedsakr/gitops-galaxy.git
+cd gitops-galaxy
+```
+
+### 2. Configure Environment
+
+```bash
+cp .env.example .env
 nano .env
 ```
 
-**Key Configuration Variables:**
-
-| Variable | Default | Description | Used By |
-|----------|---------|-------------|----------|
-| `JENKINS_ADMIN_ID` | admin | Jenkins admin username | Jenkins |
-| `JENKINS_ADMIN_PASSWORD` | 123 | Jenkins admin password | Jenkins |
-| `GITEA_REPO_NAME` | cluster-chronicles | Gitea repository name | Jenkins (Git credentials) |
-| `GITEA_REPO_EMAIL` | your-email@gmail.com | Gitea repository username | Jenkins (Git credentials) |
-| `GITEA_TOKEN` | xxxxxxxxxxx | Gitea access token | Jenkins (Git credentials) |
-| `SMTP_EMAIL` | your-email@gmail.com | Email address for notifications | Jenkins, Alertmanager |
-| `SMTP_PASSWORD` | your-app-password | SMTP password (Gmail: App Password) | Jenkins, Alertmanager |
-| `GRAFANA_ADMIN_USER` | admin | Grafana admin username | Grafana |
-| `GRAFANA_ADMIN_PASSWORD` | 123 | Grafana admin password | Grafana |
-
-**Note:** The setup script will check if `.env` file exist.
-
-### Automated Setup (Recommended)
-
-Run the complete setup script that handles everything:
+### 3. Deploy Everything
 
 ```bash
-chmod +x setup.sh
 ./setup.sh
 ```
 
-**What it does:**
-1. Removes existing Minikube cluster (with confirmation)
-2. Starts fresh cluster with optimal configuration
-3. Creates Kubernetes secrets from `.env` file
-4. Deploys all components in correct order
-5. Verifies deployment and tests connectivity
-6. Displays all access URLs
-
-**Duration:** 10-15 minutes
-
-### Manual Setup
-
-If you prefer step-by-step deployment:
+### 4. Verify
 
 ```bash
-# 1. Start Minikube
-minikube start --cpus=4 --memory=8192 --disk-size=40g
-
-# 2. Add Helm repos
-helm repo add bitnami https://charts.bitnami.com/bitnami
-helm repo add argo https://argoproj.github.io/argo-helm
-helm repo update
-
-# 3. Deploy namespaces
-kubectl apply -f k8s/namespaces/
-
-# 4. Install ArgoCD
-helm install argocd argo/argo-cd \
-  --namespace argocd \
-  --create-namespace \
-  -f argocd-values.yaml
-
-# 5. Configure ArgoCD credentials
-kubectl apply -f argocd/projects/gitops-galaxy.yaml
-# Create repo credentials secret (see setup.sh for example)
-
-# 6. Deploy PostgreSQL
-helm install postgresql bitnami/postgresql \
-  --namespace database \
-  -f environments/dev/postgresql-values.yaml
-
-# 7. Deploy applications via ArgoCD
-kubectl apply -f argocd/applications/app-backend.yaml
-kubectl apply -f argocd/applications/app-frontend.yaml
-
-# 8. Deploy CI/CD (optional)
-kubectl apply -f k8s/ci-cd/
-
-# 9. Verify deployment
-kubectl get pods --all-namespaces
-argocd app list
-```
-```bash
-
-## Access Points
-
-Get Minikube IP: `minikube ip`
-
-### Application
-- **Frontend:** `http://<minikube-ip>:<ingress-port>` or via ingress at `app.local`
-- **Backend:** Port-forward with `kubectl port-forward svc/backend 5000:5000 -n application`
-
-### CI/CD
-- **Jenkins:** `minikube service jenkins -n ci-cd` (credentials from `.env` file, default: admin/123)
-- **Docker Registry:** `<minikube-ip>:<registry-nodeport>`
-
-### Monitoring
-- **Prometheus:** `minikube service prometheus -n monitoring`
-- **Grafana:** `minikube service grafana -n monitoring` (credentials from `.env` file, default: admin/123)
-- **Alertmanager:** `minikube service alertmanager -n monitoring`
-
-### Logging
-- **Kibana:** `minikube service kibana -n logging`
-- **Elasticsearch:** `kubectl port-forward svc/elasticsearch-http 9200:9200 -n logging`
-
-## Application Stack
-
-### Backend
-- **Language:** Node.js
-- **Port:** 5000
-- **Endpoints:** 
-  - `/` - Health check
-  - `/check` - Readiness probe
-  - `/metrics` - Prometheus metrics
-- **Features:** Health probes (liveness/readiness), resource limits, Prometheus instrumentation
-
-### Frontend
-- **Language:** Node.js
-- **Port:** 3000
-- **Replicas:** 2 (load balanced)
-- **Features:** Health probes, environment-based backend connection
-
-## Monitoring Stack
-
-### Prometheus (Metrics Collection)
-
-**Access:** `minikube service prometheus -n monitoring`
-
-**Scrape Targets:** 4 active targets
-- Backend application (custom metrics)
-- Prometheus (self-monitoring)
-- Alertmanager
-- Node Exporter (DaemonSet)
-
-**Key Metrics:**
-- Application: Request rate, latency, errors
-- Node: CPU, memory, disk, network
-- Container: Resource usage, restarts
-- Kubernetes: Pod status, deployments
-
-**Storage:** 10Gi PersistentVolume
-**Retention:** 15 days
-
-### Grafana (Visualization)
-
-**Access:** `minikube service grafana -n monitoring`
-**Default Credentials:** configurable via `.env` file
-
-**Pre-configured Datasources:**
-- Prometheus (default)
-
-**Dashboards:**
-1. **Cluster Performance** - Node metrics, cluster health, resource usage
-2. **Pod Metrics** - Container stats, pod health, deployment status
-
-**Features:**
-- Automatic datasource provisioning
-- Dashboard auto-import
-- Persistent storage (5Gi PVC)
-
-### Alertmanager (Alert Management)
-
-**Access:** `minikube service alertmanager -n monitoring`
-
-**Alert Rules:** 13 active rules
-- **Node Alerts:** HighCPU, LowDiskSpace, HighMemory, NodeDown
-- **Pod Alerts:** PodRestarting, PodCrashLoop, PodHighCPU, PodHighMemory
-- **Cluster Alerts:** KubernetesAPIDown
-- **Logging Alerts:** ElasticsearchClusterUnhealthy, ElasticsearchClusterYellow, FluentBitDown, FluentBitHighErrorRate
-
-**Configuration:**
-- Group wait: 30s
-- Repeat interval: 4h
-- Email notifications (configure SMTP in alertmanager-config.yaml)
-
-### Node Exporter
-
-**Type:** DaemonSet (runs on all nodes)
-**Metrics:** System-level metrics (CPU, memory, disk, network, filesystem)
-
-## Logging Stack (EFK)
-
-### Elasticsearch
-
-**Access:** `kubectl port-forward svc/elasticsearch-http 9200:9200 -n logging`
-
-**Configuration:**
-- **Cluster:** 3-node StatefulSet
-- **Storage:** 30Gi total (10Gi per node)
-- **Heap Size:** 512MB per node
-- **Indices:** Automatic daily indices (fluent-bit-YYYY.MM.DD)
-
-**Cluster Health:** Check with:
-```bash
-kubectl exec -it elasticsearch-0 -n logging -- curl -s http://localhost:9200/_cluster/health
+kubectl get pods -A
 ```
 
-### Fluent Bit (Log Collection)
+---
 
-**Type:** DaemonSet (runs on all nodes)
-**Collects:**
-- Container logs from all pods
-- Kubernetes metadata enrichment
+## 🔗 Service Access
 
-**Forwarding:** Directly to Elasticsearch
-
-**Filters:**
-- Kubernetes metadata parser
-- JSON parser for structured logs
-- Log level extraction
-
-### Kibana (Log Visualization)
-
-**Access:** `minikube service kibana -n logging` or `kubectl port-forward svc/kibana 5601:5601 -n logging`
-
-**Pre-configured Dashboards:** 3 dashboards
-1. **Application Error Logs** - Error tracking, error rates, status codes
-2. **Application Performance** - Request metrics, latency, throughput
-3. **Pod Health & Resource Usage** - Pod logs, restarts, resource metrics
-
-**Index Patterns:** fluent-bit-*
-
-**Features:**
-- Real-time log streaming
-- Advanced filtering and search
-- Time-based log analysis
-
-## CI/CD Stack
-
-### Jenkins
-
-**Access:** `minikube service jenkins -n ci-cd`
-**Default Credentials:** configurable via `.env` file
-
-**Configuration:**
-- **Storage:** 10Gi PersistentVolume
-- **Plugins:** Kubernetes plugin for dynamic agents
-- **RBAC:** ServiceAccount with pod management permissions
-
-**Features:**
-- Kubernetes-based agent pods
-- Docker-in-Docker builds
-- Integration with in-cluster Docker registry
-
-### Docker Registry
-
-**Access:** Internal cluster service
-**Storage:** 10Gi PersistentVolume
-**Purpose:** Store built images for Kubernetes deployments
-
-## Security Features
-
-### RBAC (Role-Based Access Control)
-
-**ServiceAccounts:**
-- **jenkins-sa:** Jenkins pod management and deployment permissions
-- **prometheus:** Metrics collection from Kubernetes API
-
-**Roles:**
-- jenkins-agent-manager: Create/delete/list pods
-- jenkins-deployer: Update deployments and services
-
-### Network Policies
-
-**Total:** 17 policies across all namespaces
-
-**Strategy:**
-- Default deny all traffic
-- Explicit allow rules for required communication
-- Namespace isolation
-
-**Examples:**
-- Application pods can reach backend and DNS
-- Monitoring can scrape all targets
-- Logging can collect logs from all pods
-
-### Resource Limits
-
-All pods have defined:
-- CPU requests and limits
-- Memory requests and limits
-- Storage quotas via PVCs
-
-## Storage
-
-### Persistent Volumes
-
-| Component | Size | Type | Purpose |
-|-----------|------|------|---------|
-| Jenkins | 10Gi | PVC | Build artifacts, config |
-| Prometheus | 10Gi | PVC | Metrics storage |
-| Grafana | 5Gi | PVC | Dashboards, settings |
-| Docker Registry | 10Gi | PVC | Container images |
-| Elasticsearch (3x) | 30Gi | StatefulSet | Log storage |
-
-**Total Storage:** 65Gi
-
-## Useful Commands
-
-### Cluster Management
-```bash
-# Start cluster
-minikube start
-
-# Stop cluster
-minikube stop
-
-# Delete cluster
-minikube delete
-
-# Get cluster IP
-minikube ip
-
-# Access dashboard
-minikube dashboard
-```
-
-### Pod Management
-```bash
-# View all pods
-kubectl get pods --all-namespaces
-
-# View pods in specific namespace
-kubectl get pods -n application
-
-# View pod logs
-kubectl logs <pod-name> -n <namespace>
-
-# Follow logs
-kubectl logs -f <pod-name> -n <namespace>
-
-# Describe pod
-kubectl describe pod <pod-name> -n <namespace>
-kubectl describe pod -n ci-cd -l app=jenkins | grep -A 20 "Events:"
-
-# Execute command in pod
-kubectl exec -it <pod-name> -n <namespace> -- /bin/sh
-
-# Restart pod
-kubectl rollout restart deployment/jenkins -n ci-cd
-kubectl rollout restart deployment/kibana -n logging
-```
-
-### Service Access
-```bash
-# List all services
-kubectl get svc --all-namespaces
-
-# Backend API
-kubectl port-forward -n application service/backend 5000:5000
-# Then open: http://localhost:5000
-
-# Frontend Application
-kubectl port-forward -n application service/frontend 8080:80
-# Then open: http://localhost:8080
-
-# Jenkins
-kubectl port-forward -n ci-cd service/jenkins 8081:8080
-# Then open: http://localhost:8081
-# Credentials: admin / 123
-
-# Prometheus
-kubectl port-forward -n monitoring service/prometheus 9090:9090
-# Then open: http://localhost:9090
-
-# Grafana
-kubectl port-forward -n monitoring service/grafana 3000:3000
-# Then open: http://localhost:3000
-# Credentials: admin / 123
-
-# Alertmanager
-kubectl port-forward -n monitoring service/alertmanager 9093:9093
-# Then open: http://localhost:9093
-
-# Kibana
-kubectl port-forward -n logging service/kibana 5601:5601
-# Then open: http://localhost:5601
-
-# Elasticsearch
-kubectl port-forward -n logging service/elasticsearch-http 9200:9200
-# Then open: http://localhost:9200
-```
-
-### Monitoring & Debugging
-```bash
-# Check cluster status
-kubectl cluster-info
-
-# View events
-kubectl get events --all-namespaces --sort-by='.lastTimestamp'
-
-# Check resource usage
-kubectl top nodes
-kubectl top pods --all-namespaces
-
-# View persistent volumes
-kubectl get pv
-kubectl get pvc --all-namespaces
-
-# Check network policies
-kubectl get networkpolicies --all-namespaces
-```
-
-## Cleanup
-
-```bash
-# Stop cluster (preserves state)
-minikube stop
-
-# Delete cluster completely
-minikube delete --purge
-
-# Or use the setup script for fresh install
-./setup.sh
-```
-
-## Additional Resources
-
-- **Kubernetes Documentation:** https://kubernetes.io/docs/
-- **Minikube Guide:** https://minikube.sigs.k8s.io/docs/
-- **Prometheus Documentation:** https://prometheus.io/docs/
-- **Elasticsearch Guide:** https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html
-- **Fluent Bit Documentation:** https://docs.fluentbit.io/
+### ArgoCD UI
 
 ```bash
 kubectl port-forward svc/argocd-server -n argocd 8080:443
-kubectl port-forward svc/jenkins -n ci-cd 8081:8080
-kubectl port-forward svc/frontend -n application 3000:3000
-kubectl port-forward svc/backend -n application 5000:5000
-kubectl port-forward svc/postgresql -n database 5432:5432
+# https://localhost:8080
+# User: admin
+# Pass: kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
 ```
+
+### Jenkins UI
+
+```bash
+kubectl port-forward svc/jenkins -n ci-cd 8081:8080
+# http://localhost:8081
+# User: admin
+# Pass: 123 (from .env)
+```
+
+### PostgreSQL
+
+```bash
+kubectl port-forward svc/postgresql -n database 5432:5432
+# psql -h localhost -U admin -d appdb
+# Password: admin123
+```
+
+---
+
+## 🧪 Testing
+
+```bash
+# Run all tests
+./scripts/test-cluster.sh
+./scripts/test-db-connection.sh
+./scripts/test-db-persistence.sh
+./scripts/test-backend-connection.sh
+./scripts/test-frontend-connection.sh
+./scripts/test-rollback.sh
+```
+
+**Expected Results:**
+- ✅ All pods Running
+- ✅ Database connectivity successful
+- ✅ Data survives pod deletion
+- ✅ Backend/Frontend HTTP 200
+- ✅ Rollback restores working state
+
+---
+
+## 🔄 CI/CD Pipeline
+
+### Trigger Pipeline
+
+**Auto:** Push to `main` branch (SCM polling every 5 min)  
+**Manual:** Jenkins UI → "Build Now"
+
+### What Happens
+
+1. Build Docker images (parallel)
+2. Run tests
+3. Push to registry
+4. Update Git with new tags
+5. ArgoCD syncs changes
+6. Email notification sent
+
+### Rollback on Failure
+
+```bash
+# Automatic rollback in Jenkinsfile post-failure block
+kubectl rollout undo deployment/backend -n application
+kubectl rollout undo deployment/frontend -n application
+```
+
+---
+
+## ↩️ Rollback Procedures
+
+### kubectl Rollback
+
+```bash
+kubectl rollout undo deployment/backend -n application
+kubectl rollout status deployment/backend -n application
+```
+
+### ArgoCD Rollback
+
+```bash
+argocd app rollback backend --revision 5
+```
+
+### Git Revert
+
+```bash
+git revert <commit-hash>
+git push origin main
+```
+
+---
+
+## 🔧 Troubleshooting
+
+### Pods in ImagePullBackOff
+**Solution:** Trigger Jenkins pipeline to build images
+
+### ArgoCD Out of Sync
+**Solution:** `argocd app sync backend`
+
+### Password Authentication Failed
+**Solution:** Recreate secret:
+```bash
+kubectl delete secret backend-db-credentials -n application
+kubectl create secret generic backend-db-credentials -n application \
+  --from-literal=username=admin --from-literal=password=admin123
+```
+
+### Test Scripts Failing
+**Debug:**
+```bash
+kubectl logs -n <namespace> <pod-name>
+kubectl describe pod -n <namespace> <pod-name>
+```
+
+---
+
+## 📁 Directory Structure
+
+```
+gitops-galaxy/
+├── argocd/               # ArgoCD Applications & Projects
+├── helm-charts/          # Custom Helm charts
+│   ├── backend/
+│   ├── frontend/
+│   ├── ci-cd/
+│   └── namespaces/
+├── environments/         # Environment-specific values
+│   └── dev/
+├── docker/               # Dockerfiles & app code
+│   ├── backend/
+│   └── frontend/
+├── scripts/              # Test scripts
+├── Jenkinsfile           # CI/CD pipeline
+├── setup.sh              # Automated deployment
+└── README.md             # This file
+```
+
+---
+
+## 📚 Resources
+
+- [ROADMAP.md](ROADMAP.md) - Implementation status & remaining tasks
+- [REVIEW_QUESTIONS.md](REVIEW_QUESTIONS.md) - Project requirements with answers
+- [ArgoCD Docs](https://argo-cd.readthedocs.io/)
+- [Helm Docs](https://helm.sh/docs/)
+
+---
+
+**Built with ❤️ for learning modern DevOps practices**

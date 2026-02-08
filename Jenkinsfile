@@ -241,19 +241,97 @@ spec:
             Check ArgoCD UI: https://localhost:8080
             ==========================================
             """
+            script {
+                try {
+                    emailext (
+                        subject: "✅ Build #${BUILD_NUMBER} SUCCESS - ${JOB_NAME}",
+                        body: """
+                            Build ${BUILD_NUMBER} completed successfully!
+                            
+                            Backend Image: ${BACKEND_IMAGE}:${VERSION}
+                            Frontend Image: ${FRONTEND_IMAGE}:${VERSION}
+                            Git Commit: ${GIT_COMMIT_SHORT}
+                            
+                            ArgoCD will automatically sync the changes.
+                            Check ArgoCD UI: https://localhost:8080
+                            
+                            Build URL: ${BUILD_URL}
+                        """,
+                        to: env.SMTP_EMAIL ?: 'tipink707@gmail.com',
+                        mimeType: 'text/plain'
+                    )
+                } catch (Exception e) {
+                    echo "Failed to send email notification: ${e.message}"
+                }
+            }
         }
         failure {
             echo """
             ==========================================
             ❌ Pipeline Failed!
             ==========================================
-            Check the logs for details.
-            
-            Rollback if needed:
-            argocd app rollback backend <revision>
-            argocd app rollback frontend <revision>
+            Initiating automatic rollback...
             ==========================================
             """
+            container('tools') {
+                script {
+                    try {
+                        sh '''
+                            echo "🔄 Rolling back deployments to previous stable state..."
+                            
+                            # Rollback backend deployment
+                            echo "Rolling back backend..."
+                            kubectl rollout undo deployment/backend -n application || echo "Backend rollback failed or no previous revision"
+                            
+                            # Rollback frontend deployment
+                            echo "Rolling back frontend..."
+                            kubectl rollout undo deployment/frontend -n application || echo "Frontend rollback failed or no previous revision"
+                            
+                            # Wait for rollback to complete
+                            echo "Waiting for rollback to stabilize..."
+                            kubectl rollout status deployment/backend -n application --timeout=120s || echo "Backend rollout status check timed out"
+                            kubectl rollout status deployment/frontend -n application --timeout=120s || echo "Frontend rollout status check timed out"
+                            
+                            # Check final status
+                            echo "Checking pod status after rollback..."
+                            kubectl get pods -n application
+                            
+                            echo "✅ Rollback completed"
+                        '''
+                    } catch (Exception e) {
+                        echo "Rollback encountered errors: ${e.message}"
+                        echo "Manual intervention may be required"
+                    }
+                    
+                    try {
+                        emailext (
+                            subject: "❌ Build #${BUILD_NUMBER} FAILED - ${JOB_NAME}",
+                            body: """
+                                Build ${BUILD_NUMBER} FAILED and automatic rollback was initiated.
+                                
+                                Failed Stage: Check console logs
+                                Build URL: ${BUILD_URL}console
+                                
+                                Automatic rollback commands executed:
+                                - kubectl rollout undo deployment/backend -n application
+                                - kubectl rollout undo deployment/frontend -n application
+                                
+                                Please verify cluster state:
+                                kubectl get pods -n application
+                                
+                                Manual rollback if needed:
+                                kubectl rollout undo deployment/backend -n application --to-revision=<number>
+                                
+                                Check ArgoCD for application status.
+                            """,
+                            to: env.SMTP_EMAIL ?: 'tipink707@gmail.com',
+                            mimeType: 'text/plain'
+                        )
+                    } catch (Exception e) {
+                        echo "Failed to send failure email notification: ${e.message}"
+                    }
+                }
+            }
         }
     }
 }
