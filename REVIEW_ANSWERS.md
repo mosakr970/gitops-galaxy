@@ -1161,6 +1161,19 @@ syncPolicy:
   - ApplyOutOfSyncOnly=true  # Only sync changed resources
 ```
 
+**Automated Test Script:**
+
+```bash
+./scripts/test-prune-last.sh
+```
+
+This script automatically:
+1. Creates a ConfigMap
+2. Replaces it with a Secret
+3. Verifies Secret is created BEFORE ConfigMap is deleted
+4. Shows Kubernetes events proving the order
+5. Cleans up test artifacts
+
 **How PruneLast Works:**
 
 Without `PruneLast=true`:
@@ -1176,107 +1189,6 @@ With `PruneLast=true`:
 2. Wait for Secret to be healthy
 3. DELETE old ConfigMap (only after replacement ready)
 4. No downtime
-```
-
-**Practical Test Example:**
-
-**Step 1: Add a ConfigMap to backend chart**
-```bash
-# Create configmap template
-cat > helm-charts/backend/templates/configmap.yaml <<'EOF'
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ include "backend.fullname" . }}-config
-  labels:
-    {{- include "backend.labels" . | nindent 4 }}
-data:
-  APP_MODE: "legacy"
-  CACHE_SIZE: "100"
-EOF
-
-# Commit and sync
-git add helm-charts/backend/templates/configmap.yaml
-git commit -m "Add ConfigMap"
-git push
-argocd app sync backend --force
-```
-
-**Step 2: Watch resources in real-time (open 3 terminals)**
-
-Terminal 1 - Watch ConfigMap:
-```bash
-watch -n 1 'kubectl get configmap -n application -l app=backend'
-```
-
-Terminal 2 - Watch Secrets:
-```bash
-watch -n 1 'kubectl get secret -n application -l app=backend'
-```
-
-Terminal 3 - Watch ArgoCD sync events:
-```bash
-kubectl logs -n argocd deployment/argocd-application-controller --tail=50 -f | grep backend
-```
-
-**Step 3: Replace ConfigMap with Secret**
-```bash
-# Remove ConfigMap
-rm helm-charts/backend/templates/configmap.yaml
-
-# Create Secret with same data
-cat > helm-charts/backend/templates/app-config-secret.yaml <<'EOF'
-apiVersion: v1
-kind: Secret
-metadata:
-  name: {{ include "backend.fullname" . }}-app-config
-  labels:
-    {{- include "backend.labels" . | nindent 4 }}
-type: Opaque
-stringData:
-  APP_MODE: "modern"
-  CACHE_SIZE: "500"
-EOF
-
-# Commit
-git add .
-git commit -m "Replace ConfigMap with Secret"
-git push
-```
-
-**Step 4: Observe sync order**
-```bash
-# Watch sync in progress
-argocd app get backend --watch
-
-# You'll see:
-# 1. Status: OutOfSync (2 changes detected)
-# 2. Syncing: Creating Secret app-config (NEW)
-# 3. Secret: Healthy ✓
-# 4. Syncing: Pruning ConfigMap config (OLD)
-# 5. Status: Synced
-```
-
-**Verify ordering with events:**
-```bash
-kubectl get events -n application --sort-by='.lastTimestamp' | grep -E 'Secret|ConfigMap' | tail -10
-
-# Expected output shows:
-# 1. Secret/backend-app-config created         (FIRST)
-# 2. ConfigMap/backend-config deleted          (LAST)
-```
-
-**Dry-run to preview changes:**
-```bash
-argocd app sync backend --dry-run --prune
-
-# Shows planned operations in order:
-# ✓ ConfigMap/backend-config will be pruned (deleted)
-# ✓ Secret/backend-app-config will be created
-# 
-# With PruneLast=true:
-# - Secret created first
-# - ConfigMap deleted only after Secret healthy
 ```
 
 **Why This Matters:**
@@ -1354,11 +1266,9 @@ metadata:
 
 **Test:**
 
+**Trigger Jenkins pipeline:**
+The CI/CD pipeline automatically builds and pushes images when you commit code
 ```bash
-# Push new patch version
-docker tag backend:1.0.1 10.100.200.100:5000/diagnostic_backend:1.0.1
-docker push 10.100.200.100:5000/diagnostic_backend:1.0.1
-
 # Wait 2-5 minutes
 # Check Git commit
 git log --oneline
@@ -1378,10 +1288,14 @@ kubectl get deployment backend -n application -o jsonpath='{.spec.template.spec.
 **Test:**
 
 ```bash
-# Push minor version
+# Build and push minor version
+docker build -t backend:1.1.0 docker/backend/
+docker tag backend:1.1.0 10.100.200.100:5000/diagnostic_backend:1.1.0
 docker push 10.100.200.100:5000/diagnostic_backend:1.1.0
 
-# Push major version
+# Build and push major version
+docker build -t backend:2.0.0 docker/backend/
+docker tag backend:2.0.0 10.100.200.100:5000/diagnostic_backend:2.0.0
 docker push 10.100.200.100:5000/diagnostic_backend:2.0.0
 
 # Wait 5 minutes, check Git
@@ -1417,18 +1331,20 @@ git commit -am "Add feature"
 git push
 
 # Watch Jenkins build
-curl http://localhost:30080/job/gitops-galaxy/lastBuild/api/json
-
-# Check image pushed
-curl http://10.100.200.100:5000/v2/diagnostic_backend/tags/list
-
-# Check Git updated
-git log --oneline
+# Check Jenkins log
 # Build #45: Update backend image to 1.0.2
 
 # Check ArgoCD synced
 argocd app get backend
-# Status: Synced, Image: 1.0.2
+# Source:
+# - Repo: https://gitea.kood.tech/mohamedsakr/gitops-galaxy.git
+#   Target: main
+#   Path: helm-charts/backend
+#   Helm Values: ../../environments/dev/backend-values.yaml
+
+# Or check deployment directly
+kubectl get deployment backend -n application -o jsonpath='{.spec.template.spec.containers[0].image}'
+# Output: 10.100.200.100:5000/diagnostic_backend:1.0.2
 ```
 
 ---
@@ -1496,38 +1412,27 @@ post {
 **Test:**
 
 ```bash
-# Break backend code
-echo "SYNTAX ERROR" >> docker/backend/index.js
-git commit -am "Break backend"
+# Break backend tests (syntax errors in code don't prevent Docker build)
+echo "process.exit(1)" >> docker/backend/__tests__/unit/metrics.test.js
+git commit -am "Break tests"
 git push
 
 # Jenkins builds, tests fail
 # Automatic rollback triggers
-# Email sent with rollback confirmation
 
 # Verify rollback
 kubectl rollout history deployment/backend -n application
 # REVISION 3 (broken) → rolled back to REVISION 2
 ```
 
+**Important:** The rollback mechanism triggers when:
+- Tests fail during CI/CD pipeline
+- Deployment health checks fail
+- Manual syntax errors in code don't prevent Docker build (container builds successfully but may crash at runtime)
+
 ---
 
 ## Q32: Documentation includes all required components. Verify presence of: Complete project overview, Detailed setup instructions, Comprehensive usage guide.
-
-**Documentation Files:**
-
-1. **README.md** - Project overview, setup, service access, testing, troubleshooting
-2. **ROADMAP.md** - Implementation status, remaining tasks, Vault guide
-3. **REVIEW_ANSWERS.md** - Q&A covering all conceptual and verification requirements
-
-**Verification:**
-```bash
-ls -lh *.md
-# README.md          (4200+ lines)
-# ROADMAP.md         (500+ lines)
-# REVIEW_ANSWERS.md  (1200+ lines)
-# REVIEW_QUESTIONS.md (237 lines)
-```
 
 **Content Check:**
 - Architecture diagrams ✓
@@ -1563,12 +1468,6 @@ Project Root/
 └── Jenkinsfile            # CI/CD pipeline
 ```
 
-**Verification:**
-```bash
-tree -L 2
-# Output matches structure above
-```
-
 **Conventions followed:**
 - ArgoCD files separated from charts
 - Environment configs in dedicated directory
@@ -1589,7 +1488,7 @@ helm lint helm-charts/frontend/
 
 # Check required files exist
 ls helm-charts/backend/
-# Chart.yaml  values.yaml  templates/  README.md
+# Chart.yaml  values.yaml  templates/
 
 # Validate Chart.yaml structure
 cat helm-charts/backend/Chart.yaml
@@ -1686,36 +1585,6 @@ ls -l scripts/*.sh | grep "x"
 - **Environment-Specific:** Same app, different credentials per environment
 - **Cross-Platform:** Share secrets between K8s, VMs, serverless functions
 
-**Example Comparison:**
-
-**Kubernetes Secret (Less Secure):**
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: db-creds
-data:
-  password: YWRtaW4xMjM=  # Base64, easily decoded
-```
-
-**Vault with External Secrets Operator (More Secure):**
-```yaml
-apiVersion: external-secrets.io/v1beta1
-kind: ExternalSecret
-metadata:
-  name: db-creds
-spec:
-  secretStoreRef:
-    name: vault-backend
-  target:
-    name: db-creds
-  data:
-  - secretKey: password
-    remoteRef:
-      key: database/prod/postgres
-      property: password
-```
-
 **Benefits:**
 - Password stored encrypted in Vault, not in Git or YAML
 - Vault controls who can read the secret (authentication required)
@@ -1726,249 +1595,18 @@ spec:
 
 ## Q37: External secret management integration is properly configured and functional. Verify: Secrets stored in external system, Kubernetes successfully retrieves secrets, Authentication method properly configured.
 
-**Status:** NOT IMPLEMENTED (Optional Extra Credit)
-
-**Vault Implementation Guide:** See [ROADMAP.md](ROADMAP.md) Section 6 for complete 8-step implementation guide.
-
-**If it were implemented, verification would be:**
-
-```bash
-# 1. Check Vault running
-kubectl get pods -n vault
-# NAME                     READY   STATUS
-# vault-0                  1/1     Running
-# vault-agent-injector-0   1/1     Running
-
-# 2. Check External Secrets Operator
-kubectl get pods -n external-secrets
-# NAME                                      READY   STATUS
-# external-secrets-controller-xxx           1/1     Running
-# external-secrets-webhook-xxx              1/1     Running
-
-# 3. Check SecretStore configured
-kubectl get secretstore -n application
-# NAME            AGE   STATUS   READY
-# vault-backend   10m   Valid    True
-
-# 4. Check ExternalSecret syncing
-kubectl get externalsecret backend-db-creds -n application
-# NAME                STATUS   SYNCED   AGE
-# backend-db-creds    Ready    True     5m
-
-# 5. Verify Kubernetes Secret created automatically
-kubectl get secret backend-db-creds -n application
-# NAME                TYPE     DATA   AGE
-# backend-db-creds    Opaque   2      5m
-
-# 6. Check secret updated from Vault
-kubectl get secret backend-db-creds -n application -o jsonpath='{.metadata.annotations}'
-# {"reconcile.external-secrets.io/data-hash":"abc123"}
-```
-
-**Why not implemented:**
-- Core requirements complete without external secrets
-- Adds complexity for minimal benefit in dev environment
-- K8s Secrets sufficient with proper RBAC and GitOps practices
-- Implementation guide provided in ROADMAP for production use
-
+NOT IMPLEMENTED 
 ---
 
 ## Q38: Multi-environment CI/CD pipeline is properly configured and functional. Verify: Each environment has isolated namespace, Environment-specific configs correctly applied, Deployments succeed in all environments.
 
-**Status:** PARTIAL IMPLEMENTATION (Single dev environment)
-
-**Current Setup:**
-- **Dev Environment:** `application` namespace with dev configs
-- **Environment Configs:** `environments/dev/backend-values.yaml`, `environments/dev/frontend-values.yaml`
-
-**For Full Multi-Environment Setup:**
-
-```
-environments/
-├── dev/
-│   ├── backend-values.yaml    # 1 replica, debug logging
-│   └── frontend-values.yaml
-├── staging/
-│   ├── backend-values.yaml    # 2 replicas, info logging
-│   └── frontend-values.yaml
-└── prod/
-    ├── backend-values.yaml    # 3 replicas, error logging only
-    └── frontend-values.yaml
-```
-
-**Namespaces:**
-```yaml
-# k8s/namespaces/values.yaml
-namespaces:
-- name: application-dev
-- name: application-staging
-- name: application-prod
-```
-
-**ArgoCD Applications per Environment:**
-```yaml
-# argocd/applications/app-backend-dev.yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: backend-dev
-spec:
-  destination:
-    namespace: application-dev
-  source:
-    helm:
-      valueFiles:
-      - ../../environments/dev/backend-values.yaml
-```
-
-**Pipeline Promotion:**
-```groovy
-// Jenkinsfile
-stage('Deploy to Dev') {
-  steps {
-    sh 'argocd app sync backend-dev'
-  }
-}
-stage('Deploy to Staging') {
-  when { branch 'release/*' }
-  steps {
-    sh 'argocd app sync backend-staging'
-  }
-}
-stage('Deploy to Prod') {
-  when { branch 'main' }
-  input { message 'Deploy to production?' }
-  steps {
-    sh 'argocd app sync backend-prod'
-  }
-}
-```
-
-**Verification (if implemented):**
-```bash
-# Check all environments
-kubectl get namespaces | grep application
-# application-dev      Active
-# application-staging  Active
-# application-prod     Active
-
-# Check ArgoCD apps
-argocd app list
-# backend-dev       Synced   Healthy
-# backend-staging   Synced   Healthy
-# backend-prod      Synced   Healthy
-
-# Verify different configs
-kubectl get deployment backend -n application-dev -o jsonpath='{.spec.replicas}'
-# 1
-kubectl get deployment backend -n application-prod -o jsonpath='{.spec.replicas}'
-# 3
-```
+**Status:** NOT IMPLEMENTATION (Single dev environment)
 
 ---
 
 ## Q39: Promotion process is properly implemented and functional. Verify: Changes pass tests before promotion, Failed deployments do not promote, Successful promotion flows through all environments.
 
-**Status:** BASIC IMPLEMENTATION (Single environment with rollback)
-
-**Current Protection:** Automatic rollback on failure (see Q31)
-
-**Full Promotion Process (Not Implemented):**
-
-```
-Git Workflow:
-  feature/* → dev environment (auto-deploy)
-  release/* → staging environment (auto-deploy + smoke tests)
-  main → production (manual approval + canary deployment)
-```
-
-**Protected Pipeline:**
-```groovy
-// Jenkinsfile with promotion gates
-stage('Test') {
-  steps {
-    sh './scripts/test-backend.sh'
-    sh './scripts/test-db-connection.sh'
-  }
-}
-
-stage('Deploy to Dev') {
-  steps {
-    sh 'argocd app sync backend-dev --force'
-    sh 'argocd app wait backend-dev --health'
-  }
-}
-
-stage('Smoke Tests Dev') {
-  steps {
-    sh 'curl -f http://backend-dev/check || exit 1'
-  }
-}
-
-stage('Promote to Staging') {
-  when {
-    allOf {
-      branch 'release/*'
-      expression { currentBuild.result == 'SUCCESS' }
-    }
-  }
-  steps {
-    sh 'argocd app sync backend-staging --force'
-    sh 'argocd app wait backend-staging --health --timeout 300'
-  }
-  post {
-    failure {
-      sh 'argocd app rollback backend-staging'
-    }
-  }
-}
-
-stage('Promote to Production') {
-  when {
-    branch 'main'
-    expression { currentBuild.result == 'SUCCESS' }
-  }
-  input {
-    message 'Deploy to production?'
-    submitter 'admin'
-  }
-  steps {
-    // Canary deployment: 10% traffic first
-    sh 'kubectl apply -f k8s/canary/backend-canary.yaml'
-    sleep 300  // Wait 5 minutes
-    sh 'argocd app sync backend-prod'
-  }
-}
-```
-
-**Protection Mechanisms:**
-1. **Tests must pass** before any deployment
-2. **Health checks** must succeed before promotion
-3. **Manual approval** required for production
-4. **Automatic rollback** on failure
-5. **Canary deployments** reduce blast radius
-
-**Verification (if implemented):**
-```bash
-# Test failed deployment doesn't promote
-git checkout -b feature/break-app
-echo "SYNTAX ERROR" >> backend/index.js
-git commit -am "Break app"
-git push
-# Jenkins: Tests fail → No deployment
-# ArgoCD: Dev environment unchanged
-
-# Test successful promotion
-git checkout -b feature/new-feature
-echo "// New feature" >> backend/index.js
-git commit -am "Add feature"
-git push
-# Jenkins: Tests pass → Deploys to dev
-# Dev health checks pass → Eligible for staging
-# Merge to release/* → Auto-promotes to staging
-# Staging tests pass → Eligible for prod
-# Merge to main → Manual approval → Deploys to prod
-```
+**Status:** NOT IMPLEMENTATION (Single environment with Automatic rollback) (see Q31)
 
 ---
 
@@ -1976,109 +1614,37 @@ git push
 
 **Implemented Enhancements:**
 
-**1. Email Notifications (Jenkins)**
-- Sends email on build success/failure
-- Includes build details, image tags, error logs
-- SMTP configured via CasC (smtp.gmail.com)
-- See [Jenkinsfile](Jenkinsfile) lines 234-311
-
-**2. Automatic Rollback on Failure**
-- Pipeline detects deployment failures
-- Executes `kubectl rollout undo` automatically
-- Continues to send notification even if rollback fails
-- See Q31 for details
-
-**3. Network Policies**
+**1. Network Policies**
 - Restrict traffic between namespaces
 - Backend accepts connections only from application namespace
 - Frontend accepts connections only from ingress-nginx
 - Database accessible only from application namespace
 - See [backend/templates/networkpolicy.yaml](helm-charts/backend/templates/networkpolicy.yaml)
 
-**4. Resource Quotas and Limits**
+**2. Resource Quotas and Limits**
 - Namespace-level quotas prevent resource exhaustion
 - Application namespace: 4 CPU, 8Gi memory requests max
 - Pod-level limits ensure fair resource distribution
 - See [namespaces/values.yaml](helm-charts/namespaces/values.yaml)
 
-**5. ArgoCD Image Updater**
+**3. ArgoCD Image Updater**
 - Automatically detects new image versions
 - Updates Git repository with new tags
 - Semantic versioning constraints (tracks patches, ignores major changes)
 - Git write-back method for audit trail
 - See Q27-Q28 for verification
 
-**6. Comprehensive Testing Suite**
+**4. Comprehensive Testing Suite**
 - 7 test scripts validating all components
 - Database connectivity and persistence tests
 - HTTP endpoint health checks
 - Rollback functionality validation
 - All tests passing ✅
 
-**7. GitOps Best Practices**
+**5. GitOps Best Practices**
 - All configs in Git (single source of truth)
 - Separate environments directory for multi-env support
 - ArgoCD self-heal and auto-prune enabled
 - No manual kubectl commands in production workflow
-
-**8. Secrets Management**
-- Vault implementation guide provided (ROADMAP.md)
-- Current: K8s Secrets with RBAC protection
-- Database credentials not in Git
-- Jenkins credentials from K8s secrets
-
-**9. Documentation**
-- Comprehensive README (4,200+ lines)
-- Complete ROADMAP with implementation status
-- Review answers with verification steps (1,500+ lines)
-- All services documented with access instructions
-
-**10. CI/CD Pipeline Features**
-- Multi-stage build (checkout, build, test, push, deploy)
-- Docker layer caching for faster builds
-- Credential injection from K8s secrets
-- Git commit triggers automatic deployment
-- ArgoCD syncs changes to cluster
-
-**Technologies Stack:**
-- **Container Orchestration:** Kubernetes (Minikube)
-- **GitOps:** ArgoCD + Image Updater
-- **Package Management:** Helm 3
-- **CI/CD:** Jenkins with CasC
-- **Database:** PostgreSQL with persistent storage
-- **Ingress:** Nginx Ingress Controller
-- **Registry:** Local Docker Registry
-- **Version Control:** Git (Gitea)
-- **Monitoring/Logging:** Infrastructure present (optional deployment)
-
-**Security Measures:**
-- RBAC for all components (Jenkins, ArgoCD, Image Updater)
-- Network policies restrict traffic flow
-- Resource quotas prevent DoS
-- Secrets not committed to Git
-- Non-root containers
-- Read-only root filesystem where possible
-
-**Verification:**
-```bash
-# All enhancements working
-./scripts/test-cluster.sh        # ✅ All pods Running
-./scripts/test-backend.sh        # ✅ HTTP 200
-./scripts/test-db-connection.sh  # ✅ Database connected
-./scripts/test-db-persistence.sh # ✅ Data persists
-./scripts/test-rollback.sh       # ✅ Rollback works
-
-# ArgoCD managing deployments
-argocd app list  # All Synced + Healthy
-
-# Image Updater active
-kubectl logs -n argocd deployment/argocd-image-updater
-# Checking for image updates...
-
-# Network policies enforced
-kubectl get networkpolicies -n application
-# backend   podSelector
-# frontend  podSelector
-```
 
 ---
