@@ -36,20 +36,13 @@ spec:
     command: ['sh', '-c']
     args:
     - |
+      set -e
       echo "Testing database connection..."
       export PGPASSWORD
-      psql -h \$DATABASE_HOST -U \$DATABASE_USER -d \$DATABASE_NAME <<-EOSQL
-        CREATE TABLE IF NOT EXISTS standalone_test (id SERIAL PRIMARY KEY, data TEXT, created_at TIMESTAMP DEFAULT NOW());
-        INSERT INTO standalone_test (data) VALUES ('$TEST_VALUE');
-        SELECT COUNT(*) as total_tests FROM standalone_test;
-EOSQL
-      if [ \$? -eq 0 ]; then
-        echo "✅ Database connection test PASSED"
-        exit 0
-      else
-        echo "❌ Database connection test FAILED"
-        exit 1
-      fi
+      psql -h \$DATABASE_HOST -U \$DATABASE_USER -d \$DATABASE_NAME -c "CREATE TABLE IF NOT EXISTS standalone_test (id SERIAL PRIMARY KEY, data TEXT, created_at TIMESTAMP DEFAULT NOW());" >/dev/null
+      psql -h \$DATABASE_HOST -U \$DATABASE_USER -d \$DATABASE_NAME -c "INSERT INTO standalone_test (data) VALUES ('$TEST_VALUE');" >/dev/null
+      psql -h \$DATABASE_HOST -U \$DATABASE_USER -d \$DATABASE_NAME -c "SELECT COUNT(*) as total_tests FROM standalone_test;"
+      echo "✅ Database connection test PASSED"
     env:
     - name: DATABASE_HOST
       value: "$DB_HOST"
