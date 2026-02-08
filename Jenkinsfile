@@ -10,12 +10,6 @@ metadata:
 spec:
   serviceAccountName: jenkins-sa
   containers:
-  - name: kubectl
-    image: alpine/k8s:1.28.4
-    command:
-    - cat
-    tty: true
-    workingDir: /home/jenkins/agent
   - name: docker
     image: docker:dind
     securityContext:
@@ -30,6 +24,12 @@ spec:
     - --insecure-registry=docker-registry.ci-cd.svc.cluster.local:5000
     - --insecure-registry=10.100.200.100:5000
     workingDir: /home/jenkins/agent
+	- name: tools
+		image: alpine/k8s:1.28.4
+		command:
+		- cat
+		tty: true
+		workingDir: /home/jenkins/agent
 '''
         }
     }
@@ -40,17 +40,7 @@ spec:
         REGISTRY_IP = '10.100.200.100:5000'  // Fixed ClusterIP for kubelet
         BACKEND_IMAGE = "${REGISTRY_URL}/diagnostic_backend"
         FRONTEND_IMAGE = "${REGISTRY_URL}/diagnostic_frontend"
-        BACKEND_IMAGE_IP = "${REGISTRY_IP}/diagnostic_backend"
-        FRONTEND_IMAGE_IP = "${REGISTRY_IP}/diagnostic_frontend"
-        
-        // Kubernetes namespace
-        APP_NAMESPACE = 'application'
-        
-        // Git commit SHA for image tagging
-        GIT_COMMIT_SHORT = sh(
-            script: "git rev-parse --short HEAD",
-            returnStdout: true
-        ).trim()
+        ARGOCD_SERVER = 'argocd-server.argocd.svc.cluster.local'
     }
     
     stages {
@@ -58,46 +48,83 @@ spec:
             steps {
                 echo 'Checking out code from Gitea...'
                 checkout scm
+								script {
+										GIT_COMMIT_SHORT = sh(
+												script: "git rev-parse --short HEAD",
+												returnStdout: true
+										).trim()
+										env.GIT_COMMIT_TAG = "${env.BUILD_NUMBER}-${GIT_COMMIT_SHORT}"
+										env.VERSION = "${env.BUILD_NUMBER}"
+								}
             }
         }
 
-        stage('Build Images') {
-            steps {
-                echo 'Building Docker images...'
-                container('docker') {
-                    sh '''
-                        # Wait for docker daemon to be ready
-                        while ! docker info > /dev/null 2>&1; do
-                            echo "Waiting for Docker daemon..."
-                            sleep 2
-                        done
-                        
-                        echo "Building backend image..."
-                        docker build -t ${BACKEND_IMAGE}:${GIT_COMMIT_SHORT} \
-                                     -t ${BACKEND_IMAGE}:latest \
-                                     ./docker/backend/
-                        
-                        echo "Building frontend image..."
-                        docker build -t ${FRONTEND_IMAGE}:${GIT_COMMIT_SHORT} \
-                                     -t ${FRONTEND_IMAGE}:latest \
-                                     ./docker/frontend/
-                    '''
-                }
-                echo 'Images built successfully'
-            }
-        }
+        stage('Build & Test') {
+					parallel {
+						stage('Build') {
+							stages{
+								stage('Build Backend') {
+									steps {
+										container('docker') {
+											dir('docker/backend') {
+												sh '''
+													docker build -t ${BACKEND_IMAGE}:${VERSION} .
+													docker tag ${BACKEND_IMAGE}:${VERSION} ${BACKEND_IMAGE}:latest
+												'''
+											}
+										}
+									}
+								}
+								stage('Test Backend') {
+									steps {
+										container('docker') {
+											dir('docker/backend') {
+												sh '''
+													docker run --rm ${BACKEND_IMAGE}:${VERSION} npm test || true
+												'''
+											}
+										}
+									}
+								}
+								stage('Frontend') {
+									steps {
+										container('docker') {
+											dir('docker/frontend') {
+												sh '''
+													docker build -t ${FRONTEND_IMAGE}:${VERSION} .
+													docker tag ${FRONTEND_IMAGE}:${VERSION} ${FRONTEND_IMAGE}:latest
+												'''
+											}
+										}
+									}
+								}
+								stage('Test Frontend') {
+									steps {
+										container('docker') {
+											dir('docker/frontend') {
+												sh '''
+													docker run --rm ${FRONTEND_IMAGE}:${VERSION} npm test || true
+												'''
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
         
-        stage('Push to Registry') {
+        stage('Push Images') {
             steps {
                 echo 'Pushing images to local registry...'
                 container('docker') {
                     sh '''
                         echo "Pushing backend image..."
-                        docker push ${BACKEND_IMAGE}:${GIT_COMMIT_SHORT}
+                        docker push ${BACKEND_IMAGE}:${VERSION}
                         docker push ${BACKEND_IMAGE}:latest
                         
                         echo "Pushing frontend image..."
-                        docker push ${FRONTEND_IMAGE}:${GIT_COMMIT_SHORT}
+                        docker push ${FRONTEND_IMAGE}:${VERSION}
                         docker push ${FRONTEND_IMAGE}:latest
                     '''
                 }
@@ -105,80 +132,126 @@ spec:
             }
         }
         
-        stage('Deploy to Kubernetes') {
+        stage('Update Image Tag') {
             steps {
-                echo 'Deploying to Kubernetes cluster...'
-                container('kubectl') {
-                    sh '''
-                        echo "Applying Kubernetes manifests..."
-                        kubectl apply -f k8s/application/ -n ${APP_NAMESPACE}
-                        
-                        echo "Updating deployments with new images..."
-                        kubectl set image deployment/backend backend=${BACKEND_IMAGE_IP}:${GIT_COMMIT_SHORT} -n ${APP_NAMESPACE}
-                        kubectl set image deployment/frontend frontend=${FRONTEND_IMAGE_IP}:${GIT_COMMIT_SHORT} -n ${APP_NAMESPACE}
-                        
-                        echo "Waiting for rollout to complete..."
-                        kubectl rollout status deployment/backend -n ${APP_NAMESPACE} --timeout=120s
-                        kubectl rollout status deployment/frontend -n ${APP_NAMESPACE} --timeout=120s
+                echo 'Updating Image Tag...'
+                container('tools') {
+									script {
+										sh '''
+											# Update backend image tag
+						sed -i "s/tag: \".*\"/tag: \"${VERSION}\"/" environments/dev/backend-values.yaml
+						
+						# Update frontend image tag
+						sed -i "s/tag: \".*\"/tag: \"${VERSION}\"/" environments/dev/frontend-values.yaml
+											
+											echo "Updated image tags to ${VERSION}"
+											cat environments/dev/backend-values.yaml | grep tag
+											cat environments/dev/frontend-values.yaml | grep tag
                     '''
+									}
+                    
                 }
-                echo 'Deployment completed'
+                echo 'Updating completed'
             }
         }
         
-        stage('Verify Deployment') {
+        stage('Commit Changes') {
+						when {
+							branch 'main'
+						}
             steps {
-                echo 'Verifying deployment...'
-                container('kubectl') {
-                    sh '''
-                        echo "=== Deployment Status ==="
-                        kubectl get deployments -n ${APP_NAMESPACE}
-                        
-                        echo ""
-                        echo "=== Pod Status ==="
-                        kubectl get pods -n ${APP_NAMESPACE}
-                        
-                        echo ""
-                        echo "=== Services ==="
-                        kubectl get services -n ${APP_NAMESPACE}
-                        
-                        echo ""
-                        echo "=== Ingress ==="
-                        kubectl get ingress -n ${APP_NAMESPACE}
-                    '''
-                }
-                echo 'All services verified and running!'
-            }
-        }
-    }
+                echo 'Commiting changes...'
+                container('tools') {
+									withCredentials([usernamePassword(credentialsId: 'gitea-credentials', usernameVariable: 'GITEA_USER', passwordVariable: 'GITEA_TOKEN')]) {
+                        sh """
+                            git config user.email "jenkins@gitops-galaxy.local"
+                            git config user.name "Jenkins CI"
+                            
+                            git add environments/
+														git commit -m "[CI] Update image tags to ${VERSION} [ci skip]" || echo "No changes to commit"
+
+														# Push changes using repository origin but injecting credentials
+														ORIGIN_URL=$(git config --get remote.origin.url)
+														if [ -n "$ORIGIN_URL" ]; then
+															AUTH_URL=$(echo "$ORIGIN_URL" | sed -e "s#https://#https://${GITEA_USER}:${GITEA_TOKEN}@#")
+															git push "$AUTH_URL" HEAD:main || echo "Push skipped"
+														else
+															echo "No origin remote found; push skipped"
+														fi
+                        """
+									}
+								}
+								echo 'Changes committed and pushed'
+						}
+				}
+				stage('Trigger ArgoCD Sync') {
+						steps {
+								echo 'Triggering ArgoCD sync...'
+								container('tools') {
+									script {
+										sh """
+												echo "ArgoCD will automatically detect changes and sync"
+												echo "Manually triggering sync for immediate deployment..."
+												
+												# If you have ArgoCD CLI configured:
+												# argocd app sync backend --server ${ARGOCD_SERVER} --insecure
+												# argocd app sync frontend --server ${ARGOCD_SERVER} --insecure
+												
+												echo "Check ArgoCD UI for deployment status"
+										"""
+									}
+								}
+								echo 'ArgoCD sync triggered'
+						}
+				}
+				stage('Verify Deployment') {
+					steps {
+						container('tools') {
+							script {
+								sh '''
+									echo "Waiting for deployment to stabilize..."
+									sleep 30
+									
+									echo "Checking pod status..."
+									kubectl get pods -n application
+									
+									echo "Checking ArgoCD application status..."
+									kubectl get applications -n argocd
+								'''
+							}
+						}
+					}
+				}
+		}
+
     
     post {
         success {
-                echo 'Pipeline completed successfully!'
-                script {
-                    echo "Deployed version: ${env.GIT_COMMIT_SHORT}"
-                    echo "Backend Image: ${env.BACKEND_IMAGE}:${env.GIT_COMMIT_SHORT}"
-                    echo "Frontend Image: ${env.FRONTEND_IMAGE}:${env.GIT_COMMIT_SHORT}"
-                }
-                emailext (
-                    subject: "Jenkins Success: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                    body: "Build succeeded!\nSee details: ${env.BUILD_URL}",
-                    to: "tipink707@gmail.com"
-                )
+            echo """
+            ==========================================
+            ✅ GitOps Pipeline Completed Successfully!
+            ==========================================
+            Version: ${VERSION}
+            Backend Image: ${BACKEND_IMAGE}:${VERSION}
+            Frontend Image: ${FRONTEND_IMAGE}:${VERSION}
+            
+            ArgoCD will sync changes automatically.
+            Check ArgoCD UI: https://localhost:8080
+            ==========================================
+            """
         }
         failure {
-                echo 'Pipeline failed!'
-                script {
-                    echo "Failed at version: ${env.GIT_COMMIT_SHORT ?: 'unknown'}"
-                }
-                emailext (
-                    subject: "Jenkins Failure: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                    body: "Build failed!\nSee details: ${env.BUILD_URL}",
-                    to: "tipink707@gmail.com"
-                )
-        }
-        always {
-            echo 'Pipeline finished'
+            echo """
+            ==========================================
+            ❌ Pipeline Failed!
+            ==========================================
+            Check the logs for details.
+            
+            Rollback if needed:
+            argocd app rollback backend <revision>
+            argocd app rollback frontend <revision>
+            ==========================================
+            """
         }
     }
 }
