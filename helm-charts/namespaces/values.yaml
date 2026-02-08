@@ -28,14 +28,6 @@ namespaces:
     labels:
       name: ci-cd
 
-  - name: monitoring
-    labels:
-      name: monitoring
-
-  - name: logging
-    labels:
-      name: logging
-
   - name: database
     labels:
       name: database

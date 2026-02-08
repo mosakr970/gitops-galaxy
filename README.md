@@ -127,6 +127,7 @@ nano .env
 ### 3. Deploy Everything
 
 ```bash
+chmod +x ./setup.sh   # Only one time
 ./setup.sh
 ```
 
@@ -289,7 +290,6 @@ gitops-galaxy/
 
 ## 📚 Resources
 
-- [ROADMAP.md](ROADMAP.md) - Implementation status & remaining tasks
 - [REVIEW_QUESTIONS.md](REVIEW_QUESTIONS.md) - Project requirements with answers
 - [ArgoCD Docs](https://argo-cd.readthedocs.io/)
 - [Helm Docs](https://helm.sh/docs/)
