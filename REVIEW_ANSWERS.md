@@ -1189,16 +1189,27 @@ syncPolicy:
 **Test Drift Detection:**
 
 ```bash
-# Make manual change
-kubectl scale deployment backend -n application --replicas=5
+# Make manual change (modify environment variable)
+kubectl set env deployment/backend -n application TEST_DRIFT=manual_change
 
-# Check ArgoCD
-argocd app get backend
+# Check ArgoCD (force refresh to detect immediately)
+argocd app get backend --refresh
 # Status: OutOfSync (drift detected)
 
-# Wait 3 minutes for self-heal
-# Status changes to: Synced (auto-corrected back to 1 replica)
+# Wait up to 3 minutes for self-heal
+# ArgoCD polls every 3 minutes, detects drift, and auto-syncs
+sleep 180
+
+# Check status again
+argocd app get backend
+# Status: Synced (auto-corrected, TEST_DRIFT removed)
+
+# Verify environment variable removed
+kubectl get deployment backend -n application -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="TEST_DRIFT")]}' 
+# (empty - removed by self-heal)
 ```
+
+**Note:** Replica scaling won't trigger drift because the Application has `ignoreDifferences` configured for `/spec/replicas` (common when using HPA).
 
 **How it works:** ArgoCD polls Git every 3 minutes, detects differences, auto-syncs when `selfHeal=true`.
 
