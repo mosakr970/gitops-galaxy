@@ -1189,29 +1189,29 @@ syncPolicy:
 **Test Drift Detection:**
 
 ```bash
-# Make manual change (modify environment variable)
-kubectl set env deployment/backend -n application TEST_DRIFT=manual_change
+# Modify a HELM-MANAGED value (LOG_LEVEL defined in backend-values.yaml)
+kubectl set env deployment/backend -n application LOG_LEVEL=error
 
-# Check ArgoCD (force refresh to detect immediately)
+# Check ArgoCD after 3 minutes (polling interval)
 argocd app get backend --refresh
-# Status: OutOfSync (drift detected)
+# Status: OutOfSync (drift detected - LOG_LEVEL changed from "debug" to "error")
 
-# Wait up to 3 minutes for self-heal
-# ArgoCD polls every 3 minutes, detects drift, and auto-syncs
-sleep 180
-
-# Check status again
+# Wait for self-heal (automatic)
+sleep 60
 argocd app get backend
-# Status: Synced (auto-corrected, TEST_DRIFT removed)
+# Status: Synced (auto-corrected back to LOG_LEVEL=debug)
 
-# Verify environment variable removed
-kubectl get deployment backend -n application -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="TEST_DRIFT")]}' 
-# (empty - removed by self-heal)
+# Verify correction
+kubectl exec deployment/backend -n application -- env | grep LOG_LEVEL
+# LOG_LEVEL=debug (reverted to Git state)
 ```
 
-**Note:** Replica scaling won't trigger drift because the Application has `ignoreDifferences` configured for `/spec/replicas` (common when using HPA).
+**How it works:** ArgoCD polls Git every 3 minutes, detects differences on **Helm-managed fields**, and auto-syncs when `selfHeal=true`.
 
-**How it works:** ArgoCD polls Git every 3 minutes, detects differences, auto-syncs when `selfHeal=true`.
+**Important:** 
+- **Replica scaling won't trigger drift** - `ignoreDifferences` configured for `/spec/replicas` (HPA compatibility)
+- **Add new env vars won't trigger drift** - ArgoCD uses structured diffs; only changes to declared Helm values are detected
+- **Modify existing Helm values WILL trigger drift** - Changes to fields defined in `backend-values.yaml` are detected and corrected
 
 ---
 
