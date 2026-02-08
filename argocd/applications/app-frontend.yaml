@@ -8,7 +8,9 @@ metadata:
     app.kubernetes.io/part-of: gitops-galaxy
   annotations:
     argocd-image-updater.argoproj.io/image-list: frontend=10.100.200.100:5000/diagnostic_frontend
-    argocd-image-updater.argoproj.io/frontend.update-strategy: latest
+    argocd-image-updater.argoproj.io/frontend.update-strategy: semver
+    argocd-image-updater.argoproj.io/frontend.allow-tags: "regexp:^\\d+\\.\\d+\\.\\d+$"
+    argocd-image-updater.argoproj.io/frontend.semver-constraint: ~1.0
     argocd-image-updater.argoproj.io/write-back-method: git
   finalizers:
   - resources-finalizer.argocd.argoproj.io

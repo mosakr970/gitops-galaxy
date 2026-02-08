@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "backend.fullname" . }}-test-connection
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  containers:
+    - name: wget
+      image: busybox:latest
+      command: ['sh', '-c']
+      args:
+        - |
+          echo "Testing backend service connection..."
+          wget --spider -S "http://{{ include "backend.fullname" . }}:{{ .Values.service.port }}/check" 2>&1 | grep "HTTP/" | awk '{print $2}'
+          STATUS=$(wget --spider -S "http://{{ include "backend.fullname" . }}:{{ .Values.service.port }}/check" 2>&1 | grep "HTTP/" | awk '{print $2}')
+          if [ "$STATUS" = "200" ]; then
+            echo "✅ Backend /check endpoint returned HTTP 200"
+            exit 0
+          else
+            echo "❌ Backend /check endpoint failed (HTTP $STATUS)"
+            exit 1
+          fi
+  restartPolicy: Never
