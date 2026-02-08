@@ -83,21 +83,42 @@ If you prefer step-by-step deployment:
 
 ```bash
 # 1. Start Minikube
-minikube start --cpus=6 --memory=6144 --disk-size=40g
+minikube start --cpus=4 --memory=8192 --disk-size=40g
 
-# 2. Enable addons
-minikube addons enable ingress
-minikube addons enable metrics-server
+# 2. Add Helm repos
+helm repo add bitnami https://charts.bitnami.com/bitnami
+helm repo add argo https://argoproj.github.io/argo-helm
+helm repo update
 
-# 3. Deploy components
+# 3. Deploy namespaces
 kubectl apply -f k8s/namespaces/
-kubectl apply -f k8s/application/
-kubectl apply -f k8s/ci-cd/
-kubectl apply -f k8s/monitoring/
-kubectl apply -f k8s/logging/
 
-# 4. Verify deployment
+# 4. Install ArgoCD
+helm install argocd argo/argo-cd \
+  --namespace argocd \
+  --create-namespace \
+  -f argocd-values.yaml
+
+# 5. Configure ArgoCD credentials
+kubectl apply -f argocd/projects/gitops-galaxy.yaml
+# Create repo credentials secret (see setup.sh for example)
+
+# 6. Deploy PostgreSQL
+helm install postgresql bitnami/postgresql \
+  --namespace database \
+  -f environments/dev/postgresql-values.yaml
+
+# 7. Deploy applications via ArgoCD
+kubectl apply -f argocd/applications/app-backend.yaml
+kubectl apply -f argocd/applications/app-frontend.yaml
+
+# 8. Deploy CI/CD (optional)
+kubectl apply -f k8s/ci-cd/
+
+# 9. Verify deployment
 kubectl get pods --all-namespaces
+argocd app list
+```
 ```
 
 ## Access Points

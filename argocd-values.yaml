@@ -3,7 +3,7 @@ global:
 
 server:
   service:
-    type: LoadBalancer
+    type: ClusterIP
   
   config:
     repositories: |

@@ -1,0 +1,86 @@
+{{- if .Values.rbac.create }}
+---
+# Role for managing agent pods in ci-cd namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jenkins-agent-manager
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ci-cd.jenkins.labels" . | nindent 4 }}
+rules:
+{{- toYaml .Values.rbac.rules.agent | nindent 2 }}
+---
+# RoleBinding for agent management in ci-cd namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jenkins-agent-manager-binding
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ci-cd.jenkins.labels" . | nindent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ .Values.jenkins.serviceAccount.name }}
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: jenkins-agent-manager
+  apiGroup: rbac.authorization.k8s.io
+---
+# Role for deploying to application namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jenkins-deployer
+  namespace: {{ .Values.rbac.applicationNamespace }}
+  labels:
+    {{- include "ci-cd.jenkins.labels" . | nindent 4 }}
+rules:
+{{- toYaml .Values.rbac.rules.deployment | nindent 2 }}
+---
+# RoleBinding for deployment in application namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jenkins-deployer-binding
+  namespace: {{ .Values.rbac.applicationNamespace }}
+  labels:
+    {{- include "ci-cd.jenkins.labels" . | nindent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ .Values.jenkins.serviceAccount.name }}
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: jenkins-deployer
+  apiGroup: rbac.authorization.k8s.io
+---
+# Role for ArgoCD access
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jenkins-argocd-viewer
+  namespace: argocd
+  labels:
+    {{- include "ci-cd.jenkins.labels" . | nindent 4 }}
+rules:
+{{- toYaml .Values.rbac.rules.argocd | nindent 2 }}
+---
+# RoleBinding for ArgoCD access
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jenkins-argocd-viewer-binding
+  namespace: argocd
+  labels:
+    {{- include "ci-cd.jenkins.labels" . | nindent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ .Values.jenkins.serviceAccount.name }}
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: jenkins-argocd-viewer
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}

@@ -1,0 +1,20 @@
+{{- if .Values.jenkins.enabled }}
+{{- if .Values.jenkins.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jenkins-pvc
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ci-cd.jenkins.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.jenkins.persistence.storageClass }}
+  storageClassName: {{ .Values.jenkins.persistence.storageClass }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.jenkins.persistence.size }}
+{{- end }}
+{{- end }}

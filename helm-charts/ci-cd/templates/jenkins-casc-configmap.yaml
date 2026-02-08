@@ -1,8 +1,11 @@
+{{- if .Values.jenkins.casc.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: jenkins-casc-config
-  namespace: ci-cd
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ci-cd.jenkins.labels" . | nindent 4 }}
 data:
   jenkins.yaml: |
     jenkins:
@@ -23,9 +26,9 @@ data:
         - kubernetes:
             name: "kubernetes"
             serverUrl: "https://kubernetes.default"
-            namespace: "ci-cd"
-            jenkinsUrl: "http://jenkins.ci-cd.svc.cluster.local:8080"
-            jenkinsTunnel: "jenkins.ci-cd.svc.cluster.local:50000"
+            namespace: "{{ .Release.Namespace }}"
+            jenkinsUrl: "http://jenkins.{{ .Release.Namespace }}.svc.cluster.local:8080"
+            jenkinsTunnel: "jenkins.{{ .Release.Namespace }}.svc.cluster.local:50000"
             credentialsId: ""
             containerCapStr: "10"
             connectTimeout: 5
@@ -38,7 +41,7 @@ data:
 
     unclassified:
       location:
-        url: "http://jenkins.ci-cd.svc.cluster.local:8080/"
+        url: "http://jenkins.{{ .Release.Namespace }}.svc.cluster.local:8080/"
         adminAddress: "${SMTP_EMAIL}"
 
       mailer:
@@ -72,7 +75,7 @@ data:
         domainCredentials:
           - credentials:
               - usernamePassword:
-                  id: "gitea-token"
+                  id: "gitea-credentials"
                   description: "Gitea credentials for repo access"
                   username: "${GITEA_REPO_EMAIL}"
                   password: "${GITEA_TOKEN}"
@@ -93,7 +96,7 @@ data:
                   git {
                     remote {
                       url('https://gitea.kood.tech/mohamedsakr/gitops-galaxy.git')
-                      credentials('gitea-token')
+                      credentials('gitea-credentials')
                     }
                     branch('*/main')
                   }
@@ -102,4 +105,4 @@ data:
               }
             }
           }
-          
+{{- end }}

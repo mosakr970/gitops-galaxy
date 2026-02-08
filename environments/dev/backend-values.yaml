@@ -24,6 +24,5 @@ database:
   host: "postgresql.database.svc.cluster.local"
   port: "5432"
   name: "appdb"
-  username: "admin"
-  password: "admin123"
+  # Credentials injected via setup.sh from .env into secret "backend-db-credentials"
   existingSecret: "backend-db-credentials"

@@ -1,8 +1,7 @@
 auth:
   enablePostgresUser: true
-  postgresPassword: admin123
-  username: admin
-  password: admin123
+  # Passwords injected via setup.sh --set flags from .env
+  # postgresPassword, username, password set at deploy time
   database: appdb
 
 primary:

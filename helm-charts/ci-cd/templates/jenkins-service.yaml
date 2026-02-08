@@ -1,0 +1,24 @@
+{{- if .Values.jenkins.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: jenkins
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ci-cd.jenkins.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.jenkins.service.type }}
+  ports:
+  - port: {{ .Values.jenkins.service.httpPort }}
+    targetPort: 8080
+    {{- if eq .Values.jenkins.service.type "NodePort" }}
+    nodePort: {{ .Values.jenkins.service.nodePort }}
+    {{- end }}
+    protocol: TCP
+    name: http
+  - port: {{ .Values.jenkins.service.agentPort }}
+    targetPort: 50000
+    name: agent
+  selector:
+    app: jenkins
+{{- end }}

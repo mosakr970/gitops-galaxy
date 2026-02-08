@@ -6,11 +6,11 @@ set -euo pipefail
 # ============================================
 # Sets up the entire GitOps Galaxy infrastructure:
 #   - Minikube cluster
-#   - Namespaces & resource quotas
+#   - Namespaces & resource quotas (via Helm)
 #   - ArgoCD + Image Updater (via Helm)
 #   - PostgreSQL (via Helm)
 #   - Backend & Frontend (via ArgoCD)
-#   - Monitoring, Logging & CI/CD stacks
+#   - Jenkins CI/CD & Registry (via ArgoCD)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -60,7 +60,7 @@ setup_minikube() {
         minikube delete
     fi
 
-    info "Starting Minikube..."
+    info "Starting Minikube (${MINIKUBE_MEMORY}Mi memory, ${MINIKUBE_CPUS} CPUs)..."
     minikube start \
         --cpus="$MINIKUBE_CPUS" \
         --memory="$MINIKUBE_MEMORY" \
@@ -68,14 +68,20 @@ setup_minikube() {
         --driver="$MINIKUBE_DRIVER" \
         --addons=ingress,metrics-server,default-storageclass,storage-provisioner
 
+    # Wait for cluster to be fully ready
+    info "Waiting for cluster to stabilize..."
+    kubectl wait --for=condition=Ready nodes --all --timeout=120s
+    
     log "Minikube started"
 }
 
-# ---- Namespaces & quotas ----
+# ---- Namespaces & quotas (via Helm) ----
 setup_namespaces() {
     header "Creating namespaces"
-    kubectl apply -f k8s/namespaces/namespaces.yaml
-    kubectl apply -f k8s/namespaces/resource-quotas.yaml
+    helm upgrade --install namespaces helm-charts/namespaces/ \
+        --namespace default \
+        --wait --timeout 60s
+    # ArgoCD namespace managed separately (needs to exist before ArgoCD install)
     kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
     log "Namespaces ready"
 }
@@ -97,9 +103,9 @@ setup_argocd() {
         --namespace argocd \
         --version "$ARGOCD_CHART_VERSION" \
         -f argocd-values.yaml \
-        --wait --timeout 300s
+        --wait --timeout 180s
 
-    kubectl rollout status deployment/argocd-server -n argocd --timeout=120s
+    kubectl rollout status deployment/argocd-server -n argocd --timeout=60s
 
     local pw
     pw=$(kubectl -n argocd get secret argocd-initial-admin-secret \
@@ -188,29 +194,54 @@ setup_applications() {
     warn "Apps may still be syncing — check: argocd app list"
 }
 
-# ---- Monitoring ----
-setup_monitoring() {
-    header "Deploying monitoring stack"
-    [ -d "k8s/monitoring" ] && kubectl apply -f k8s/monitoring/ 2>/dev/null && log "Monitoring deployed" || warn "Skipped monitoring"
-}
 
-# ---- Logging ----
-setup_logging() {
-    header "Deploying logging stack"
-    [ -d "k8s/logging" ] && kubectl apply -f k8s/logging/ 2>/dev/null && log "Logging deployed" || warn "Skipped logging"
+# ---- Secrets (from .env) ----
+setup_secrets() {
+    header "Creating secrets from .env"
+
+    # Backend database credentials
+    kubectl -n application create secret generic backend-db-credentials \
+        --from-literal=username="${POSTGRES_USER}" \
+        --from-literal=password="${POSTGRES_PASSWORD}" \
+        --dry-run=client -o yaml | kubectl apply -f -
+    log "Backend DB credentials secret created"
+
+    # Jenkins environment secret
+    kubectl -n ci-cd create secret generic jenkins-env \
+        --from-literal=JENKINS_ADMIN_ID="${JENKINS_ADMIN_ID}" \
+        --from-literal=JENKINS_ADMIN_PASSWORD="${JENKINS_ADMIN_PASSWORD}" \
+        --from-literal=SMTP_EMAIL="${SMTP_EMAIL}" \
+        --from-literal=SMTP_PASSWORD="${SMTP_PASSWORD}" \
+        --from-literal=GITEA_REPO_NAME="${GITEA_REPO_NAME}" \
+        --from-literal=GITEA_REPO_EMAIL="${GITEA_REPO_EMAIL}" \
+        --from-literal=GITEA_TOKEN="${GITEA_TOKEN}" \
+        --dry-run=client -o yaml | kubectl apply -f -
+    log "Jenkins env secret created"
 }
 
 # ---- CI/CD ----
 setup_cicd() {
     header "Deploying CI/CD stack"
-    [ -d "k8s/ci-cd" ] && kubectl apply -f k8s/ci-cd/ 2>/dev/null && log "CI/CD deployed" || warn "Skipped CI/CD"
+
+    kubectl apply -f argocd/applications/app-ci-cd.yaml
+
+    info "Waiting for CI/CD to sync..."
+    local waited=0
+    while [ $waited -lt 120 ]; do
+        local ch
+        ch=$(kubectl get application ci-cd -n argocd -o jsonpath='{.status.health.status}' 2>/dev/null || echo "Unknown")
+        [ "$ch" = "Healthy" ] && { log "CI/CD: Healthy"; return 0; }
+        info "CI/CD: $ch (${waited}s)"
+        sleep 10; waited=$((waited + 10))
+    done
+    warn "CI/CD may still be syncing — check: argocd app list"
 }
 
 # ---- Verification ----
 verify_deployment() {
     header "Verification"
 
-    for ns in application database argocd monitoring logging ci-cd; do
+    for ns in application database argocd ci-cd; do
         echo -e "\n${YELLOW}--- $ns ---${NC}"
         kubectl get pods -n "$ns" 2>/dev/null || echo "  (empty)"
     done
@@ -228,8 +259,9 @@ verify_deployment() {
     echo ""
     info "Access:"
     info "  ArgoCD:     kubectl port-forward svc/argocd-server -n argocd 8080:443"
-    info "  Grafana:    kubectl port-forward svc/grafana -n monitoring 3001:3000"
+    info "  Jenkins:    kubectl port-forward svc/jenkins -n ci-cd 8081:8080"
     info "  Frontend:   kubectl port-forward svc/frontend -n application 3000:3000"
+    info "  Backend:    kubectl port-forward svc/backend -n application 5000:5000"
     info "  PostgreSQL: kubectl port-forward svc/postgresql -n database 5432:5432"
 }
 
@@ -246,10 +278,9 @@ main() {
     setup_argocd
     setup_image_updater
     setup_argocd_config
+    setup_secrets
     setup_postgresql
     setup_applications
-    setup_monitoring
-    setup_logging
     setup_cicd
     verify_deployment
 }

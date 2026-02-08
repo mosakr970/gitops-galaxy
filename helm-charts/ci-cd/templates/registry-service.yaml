@@ -1,0 +1,24 @@
+{{- if .Values.registry.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: docker-registry
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ci-cd.registry.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.registry.service.type }}
+  {{- if .Values.registry.service.clusterIP }}
+  clusterIP: {{ .Values.registry.service.clusterIP }}
+  {{- end }}
+  ports:
+  - port: {{ .Values.registry.service.port }}
+    targetPort: 5000
+    {{- if .Values.registry.service.nodePort }}
+    nodePort: {{ .Values.registry.service.nodePort }}
+    {{- end }}
+    protocol: TCP
+    name: registry
+  selector:
+    app: docker-registry
+{{- end }}

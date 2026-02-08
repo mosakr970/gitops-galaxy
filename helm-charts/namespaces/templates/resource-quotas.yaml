@@ -1,0 +1,32 @@
+{{- range .Values.namespaces }}
+{{- if and (hasKey . "resourceQuota") .resourceQuota.enabled }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ .name }}-quota
+  namespace: {{ .name }}
+  labels:
+    {{- include "namespaces.labels" $ | nindent 4 }}
+spec:
+  hard:
+    {{- toYaml .resourceQuota.hard | nindent 4 }}
+{{- end }}
+{{- if and (hasKey . "limitRange") .limitRange.enabled }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: {{ .name }}-limits
+  namespace: {{ .name }}
+  labels:
+    {{- include "namespaces.labels" $ | nindent 4 }}
+spec:
+  limits:
+  - default:
+      {{- toYaml .limitRange.default | nindent 6 }}
+    defaultRequest:
+      {{- toYaml .limitRange.defaultRequest | nindent 6 }}
+    type: Container
+{{- end }}
+{{- end }}

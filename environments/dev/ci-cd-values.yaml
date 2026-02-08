@@ -1,0 +1,21 @@
+# Development environment overrides for CI/CD
+
+jenkins:
+  enabled: true
+  
+  resources:
+    requests:
+      cpu: "30m"
+      memory: "512Mi"    
+    limits:
+      cpu: "150m"
+      memory: "1024Mi"  
+  
+  persistence:
+    size: 5Gi           
+
+registry:
+  enabled: true
+  
+  persistence:
+    size: 5Gi          

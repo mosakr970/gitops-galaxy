@@ -1,0 +1,13 @@
+apiVersion: v2
+name: ci-cd
+description: Jenkins CI/CD and Docker Registry for GitOps Galaxy
+type: application
+version: 1.0.0
+appVersion: "2.426.1"
+maintainers:
+  - name: DevOps Team
+    email: tipink707@gmail.com
+keywords:
+  - jenkins
+  - registry
+  - ci-cd

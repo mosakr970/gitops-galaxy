@@ -1,12 +1,13 @@
+{{- if .Values.jenkins.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: jenkins
-  namespace: ci-cd
+  namespace: {{ .Release.Namespace }}
   labels:
-    app: jenkins
+    {{- include "ci-cd.jenkins.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.jenkins.replicas }}
   selector:
     matchLabels:
       app: jenkins
@@ -14,8 +15,9 @@ spec:
     metadata:
       labels:
         app: jenkins
+        {{- include "ci-cd.selectorLabels" . | nindent 8 }}
     spec:
-      serviceAccountName: jenkins-sa
+      serviceAccountName: {{ .Values.jenkins.serviceAccount.name }}
       securityContext:
         fsGroup: 1000
       initContainers:
@@ -33,17 +35,15 @@ spec:
         securityContext:
           runAsUser: 0
       - name: install-plugins
-        image: jenkins/jenkins:lts
+        image: {{ .Values.jenkins.image.repository }}:{{ .Values.jenkins.image.tag }}
         command: 
         - sh
         - -c
         - |
-          # Install plugins to the mounted volume directly
           export JENKINS_HOME=/var/jenkins_home
           export REF=/usr/share/jenkins/ref
           mkdir -p /var/jenkins_home/plugins
           
-          # Install plugins
           jenkins-plugin-cli --plugin-download-directory /var/jenkins_home/plugins --plugins \
             configuration-as-code \
             job-dsl \
@@ -52,9 +52,7 @@ spec:
             kubernetes \
             pipeline-stage-view \
             email-ext
-
           
-          # Set ownership
           chown -R 1000:1000 /var/jenkins_home/plugins
           
           echo "Plugins installed:"
@@ -71,17 +69,20 @@ spec:
         - -c
         - |
           chown -R 1000:1000 /var/jenkins_home
-          chmod 666 /var/run/docker.sock
+          chmod 666 /var/run/docker.sock || true
         volumeMounts:
         - name: jenkins-home
           mountPath: /var/jenkins_home
+        {{- if .Values.jenkins.dockerSocket.enabled }}
         - name: docker-sock
           mountPath: /var/run/docker.sock
+        {{- end }}
         securityContext:
           runAsUser: 0
       containers:
       - name: jenkins
-        image: jenkins/jenkins:lts
+        image: {{ .Values.jenkins.image.repository }}:{{ .Values.jenkins.image.tag }}
+        imagePullPolicy: {{ .Values.jenkins.image.pullPolicy }}
         securityContext:
           runAsUser: 1000
         ports:
@@ -94,31 +95,40 @@ spec:
           value: "-Djenkins.install.runSetupWizard=false -Dmail.debug=true"
         - name: CASC_JENKINS_CONFIG
           value: "/var/jenkins_home/casc_configs/jenkins.yaml"
+        {{- if .Values.jenkins.envFrom }}
         envFrom:
-        - secretRef:
-            name: jenkins-env
+        {{- toYaml .Values.jenkins.envFrom | nindent 8 }}
+        {{- end }}
         resources:
-          requests:
-            cpu: "30m"
-            memory: "768Mi"
-          limits:
-            cpu: "150m"
-            memory: "1536Mi"
+          {{- toYaml .Values.jenkins.resources | nindent 10 }}
         volumeMounts:
         - name: jenkins-home
           mountPath: /var/jenkins_home
+        {{- if .Values.jenkins.casc.enabled }}
         - name: jenkins-casc-config
           mountPath: /var/jenkins_home/casc_configs
+        {{- end }}
+        {{- if .Values.jenkins.dockerSocket.enabled }}
         - name: docker-sock
           mountPath: /var/run/docker.sock
+        {{- end }}
       volumes:
       - name: jenkins-home
+        {{- if .Values.jenkins.persistence.enabled }}
         persistentVolumeClaim:
           claimName: jenkins-pvc
+        {{- else }}
+        emptyDir: {}
+        {{- end }}
+      {{- if .Values.jenkins.casc.enabled }}
       - name: jenkins-casc-config
         configMap:
           name: jenkins-casc-config
+      {{- end }}
+      {{- if .Values.jenkins.dockerSocket.enabled }}
       - name: docker-sock
         hostPath:
           path: /var/run/docker.sock
           type: Socket
+      {{- end }}
+{{- end }}

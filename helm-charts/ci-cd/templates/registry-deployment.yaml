@@ -1,12 +1,13 @@
+{{- if .Values.registry.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: docker-registry
-  namespace: ci-cd
+  namespace: {{ .Release.Namespace }}
   labels:
-    app: docker-registry
+    {{- include "ci-cd.registry.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.registry.replicas }}
   selector:
     matchLabels:
       app: docker-registry
@@ -14,10 +15,12 @@ spec:
     metadata:
       labels:
         app: docker-registry
+        {{- include "ci-cd.selectorLabels" . | nindent 8 }}
     spec:
       containers:
       - name: registry
-        image: registry:2
+        image: {{ .Values.registry.image.repository }}:{{ .Values.registry.image.tag }}
+        imagePullPolicy: {{ .Values.registry.image.pullPolicy }}
         ports:
         - containerPort: 5000
           name: registry
@@ -31,12 +34,7 @@ spec:
         - name: registry-storage
           mountPath: /var/lib/registry
         resources:
-          requests:
-            cpu: "20m"
-            memory: "64Mi"
-          limits:
-            cpu: "75m"
-            memory: "192Mi"
+          {{- toYaml .Values.registry.resources | nindent 10 }}
         livenessProbe:
           httpGet:
             path: /
@@ -51,36 +49,10 @@ spec:
           periodSeconds: 5
       volumes:
       - name: registry-storage
+        {{- if .Values.registry.persistence.enabled }}
         persistentVolumeClaim:
           claimName: registry-pvc
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: registry-pvc
-  namespace: ci-cd
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 10Gi
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: docker-registry
-  namespace: ci-cd
-  labels:
-    app: docker-registry
-spec:
-  type: NodePort
-  clusterIP: 10.100.200.100  # Fixed ClusterIP - won't change on restart
-  ports:
-  - port: 5000
-    targetPort: 5000
-    nodePort: 30500
-    protocol: TCP
-    name: registry
-  selector:
-    app: docker-registry
+        {{- else }}
+        emptyDir: {}
+        {{- end }}
+{{- end }}
