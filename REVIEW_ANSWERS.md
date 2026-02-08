@@ -954,7 +954,11 @@ kubectl get events -n argocd --sort-by='.lastTimestamp' | tail -20
 # Check Git secret exists
 kubectl get secret -n argocd | grep git
 
-# Check repository connection
+# Log-in and Check repository connection
+argocd logout localhost:8080 || true
+ADMIN_PASS=$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d)
+argocd login localhost:8080 --username admin --password "$ADMIN_PASS" --insecure --grpc-web
+
 argocd repo list
 # URL: gitea.kood.tech:mohamedsakr/gitops-galaxy.git
 # STATUS: Successful

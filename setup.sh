@@ -210,8 +210,6 @@ setup_secrets() {
     kubectl -n ci-cd create secret generic jenkins-env \
         --from-literal=JENKINS_ADMIN_ID="${JENKINS_ADMIN_ID}" \
         --from-literal=JENKINS_ADMIN_PASSWORD="${JENKINS_ADMIN_PASSWORD}" \
-        --from-literal=SMTP_EMAIL="${SMTP_EMAIL}" \
-        --from-literal=SMTP_PASSWORD="${SMTP_PASSWORD}" \
         --from-literal=GITEA_REPO_NAME="${GITEA_REPO_NAME}" \
         --from-literal=GITEA_REPO_EMAIL="${GITEA_REPO_EMAIL}" \
         --from-literal=GITEA_TOKEN="${GITEA_TOKEN}" \
