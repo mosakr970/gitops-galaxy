@@ -1485,7 +1485,6 @@ post {
           kubectl rollout undo deployment/frontend -n application
           kubectl rollout status deployment/backend -n application --timeout=120s
         '''
-        emailext subject: "❌ Build Failed - Rollback Completed"
       } catch (Exception e) {
         echo "Rollback failed: ${e.message}"
       }
