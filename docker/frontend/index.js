@@ -8,7 +8,7 @@ const PORT = 3000;
 app.get('/', async (req, res) => {
  try {
   //fetch metrics from backend
-  const backendUrl = process.env.BACKEND_URL || 'http://app-server:5000/metrics-old';
+  const backendUrl = process.env.BACKEND_URL || 'http://backend.application.svc.cluster.local:5000/metrics-old';
   const response = await axios.get(backendUrl);
   const metrics = response.data;
 

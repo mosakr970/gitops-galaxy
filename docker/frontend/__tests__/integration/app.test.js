@@ -9,7 +9,7 @@ function createApp() {
 
   app.get('/', async(req, res) => {
     try {
-      const backendUrl = process.env.BACKEND_URL || 'http://app-server:5000/metrics';
+      const backendUrl = process.env.BACKEND_URL || 'http://backend.application.svc.cluster.local:5000/metrics-old';
       const response = await axios.get(backendUrl);
       const metrics = response.data;
 

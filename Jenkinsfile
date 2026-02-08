@@ -121,11 +121,11 @@ spec:
                     sh '''
                         echo "Pushing backend image..."
                         docker push ${BACKEND_IMAGE}:${VERSION}
-                        docker push ${BACKEND_IMAGE}:latest
+                        docker push ${BACKEND_IMAGE}
                         
                         echo "Pushing frontend image..."
                         docker push ${FRONTEND_IMAGE}:${VERSION}
-                        docker push ${FRONTEND_IMAGE}:latest
+                        docker push ${FRONTEND_IMAGE}
                     '''
                 }
                 echo 'Images pushed to registry'
