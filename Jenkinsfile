@@ -172,10 +172,10 @@ spec:
                                                 git commit -m "[CI] Update image tags to \${VERSION} [ci skip]" || echo "No changes to commit"
 
                                                 # Push changes using repository origin but injecting credentials
-                                                ORIGIN_URL=$(git config --get remote.origin.url)
-                                                if [ -n "$ORIGIN_URL" ]; then
-                                                    AUTH_URL=$(echo "$ORIGIN_URL" | sed -e "s#https://#https://${GITEA_USER}:${GITEA_TOKEN}@#")
-                                                    git push "$AUTH_URL" HEAD:main || echo "Push skipped"
+                                                ORIGIN_URL=\$(git config --get remote.origin.url)
+                                                if [ -n "\$ORIGIN_URL" ]; then
+                                                    AUTH_URL=\$(echo "\$ORIGIN_URL" | sed -e "s#https://#https://\${GITEA_USER}:\${GITEA_TOKEN}@#")
+                                                    git push "\$AUTH_URL" HEAD:main || echo "Push skipped"
                                                 else
                                                     echo "No origin remote found; push skipped"
                                                 fi
