@@ -82,11 +82,14 @@ function createApp() {
 describe('Frontend Integration Tests', () => {
   let app;
   beforeEach(() => {
+    // Set BACKEND_URL to match nock mocks
+    process.env.BACKEND_URL = 'http://app-server:5000/metrics';
     app = createApp();
   });
 
   afterEach(() => {
     nock.cleanAll();
+    delete process.env.BACKEND_URL;
   });
 
   describe('GET / with successful backend response', () => {
