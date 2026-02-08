@@ -1161,17 +1161,128 @@ syncPolicy:
   - ApplyOutOfSyncOnly=true  # Only sync changed resources
 ```
 
-**Test:**
-1. Remove ConfigMap from Git
-2. Add new Secret to Git
-3. Commit and sync
-4. Observe: Secret created first, ConfigMap deleted last
+**How PruneLast Works:**
 
-**Verification:**
-```bash
-argocd app sync backend --dry-run
-# Shows order: CREATE Secret → DELETE ConfigMap
+Without `PruneLast=true`:
 ```
+1. DELETE old ConfigMap (app loses configuration!)
+2. CREATE new Secret
+3. App broken during transition
+```
+
+With `PruneLast=true`:
+```
+1. CREATE new Secret (deploy replacement first)
+2. Wait for Secret to be healthy
+3. DELETE old ConfigMap (only after replacement ready)
+4. No downtime
+```
+
+**Practical Test Example:**
+
+**Step 1: Add a ConfigMap to backend chart**
+```bash
+# Create configmap template
+cat > helm-charts/backend/templates/configmap.yaml <<'EOF'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "backend.fullname" . }}-config
+  labels:
+    {{- include "backend.labels" . | nindent 4 }}
+data:
+  APP_MODE: "legacy"
+  CACHE_SIZE: "100"
+EOF
+
+# Commit and sync
+git add helm-charts/backend/templates/configmap.yaml
+git commit -m "Add ConfigMap"
+git push
+argocd app sync backend --force
+```
+
+**Step 2: Watch resources in real-time (open 3 terminals)**
+
+Terminal 1 - Watch ConfigMap:
+```bash
+watch -n 1 'kubectl get configmap -n application -l app=backend'
+```
+
+Terminal 2 - Watch Secrets:
+```bash
+watch -n 1 'kubectl get secret -n application -l app=backend'
+```
+
+Terminal 3 - Watch ArgoCD sync events:
+```bash
+kubectl logs -n argocd deployment/argocd-application-controller --tail=50 -f | grep backend
+```
+
+**Step 3: Replace ConfigMap with Secret**
+```bash
+# Remove ConfigMap
+rm helm-charts/backend/templates/configmap.yaml
+
+# Create Secret with same data
+cat > helm-charts/backend/templates/app-config-secret.yaml <<'EOF'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "backend.fullname" . }}-app-config
+  labels:
+    {{- include "backend.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  APP_MODE: "modern"
+  CACHE_SIZE: "500"
+EOF
+
+# Commit
+git add .
+git commit -m "Replace ConfigMap with Secret"
+git push
+```
+
+**Step 4: Observe sync order**
+```bash
+# Watch sync in progress
+argocd app get backend --watch
+
+# You'll see:
+# 1. Status: OutOfSync (2 changes detected)
+# 2. Syncing: Creating Secret app-config (NEW)
+# 3. Secret: Healthy ✓
+# 4. Syncing: Pruning ConfigMap config (OLD)
+# 5. Status: Synced
+```
+
+**Verify ordering with events:**
+```bash
+kubectl get events -n application --sort-by='.lastTimestamp' | grep -E 'Secret|ConfigMap' | tail -10
+
+# Expected output shows:
+# 1. Secret/backend-app-config created         (FIRST)
+# 2. ConfigMap/backend-config deleted          (LAST)
+```
+
+**Dry-run to preview changes:**
+```bash
+argocd app sync backend --dry-run --prune
+
+# Shows planned operations in order:
+# ✓ ConfigMap/backend-config will be pruned (deleted)
+# ✓ Secret/backend-app-config will be created
+# 
+# With PruneLast=true:
+# - Secret created first
+# - ConfigMap deleted only after Secret healthy
+```
+
+**Why This Matters:**
+- **Zero Downtime:** New resources ready before old ones removed
+- **Rollback Safety:** If new resource fails to deploy, old one stays in place
+- **Dependency Management:** Ensures apps don't lose configurations mid-deployment
 
 ---
 
@@ -1189,29 +1300,19 @@ syncPolicy:
 **Test Drift Detection:**
 
 ```bash
-# Modify a HELM-MANAGED value (LOG_LEVEL defined in backend-values.yaml)
-kubectl set env deployment/backend -n application LOG_LEVEL=error
+# change this in argocd backend >> - RespectIgnoreDifferences=false 
+# Make manual change
+kubectl scale deployment backend -n application --replicas=5
 
-# Check ArgoCD after 3 minutes (polling interval)
-argocd app get backend --refresh
-# Status: OutOfSync (drift detected - LOG_LEVEL changed from "debug" to "error")
-
-# Wait for self-heal (automatic)
-sleep 60
+# Check ArgoCD
 argocd app get backend
-# Status: Synced (auto-corrected back to LOG_LEVEL=debug)
+# Status: OutOfSync (drift detected)
 
-# Verify correction
-kubectl exec deployment/backend -n application -- env | grep LOG_LEVEL
-# LOG_LEVEL=debug (reverted to Git state)
+# Wait 3 minutes for self-heal
+# Status changes to: Synced (auto-corrected back to 1 replica)
 ```
 
-**How it works:** ArgoCD polls Git every 3 minutes, detects differences on **Helm-managed fields**, and auto-syncs when `selfHeal=true`.
-
-**Important:** 
-- **Replica scaling won't trigger drift** - `ignoreDifferences` configured for `/spec/replicas` (HPA compatibility)
-- **Add new env vars won't trigger drift** - ArgoCD uses structured diffs; only changes to declared Helm values are detected
-- **Modify existing Helm values WILL trigger drift** - Changes to fields defined in `backend-values.yaml` are detected and corrected
+**How it works:** ArgoCD polls Git every 3 minutes, detects differences, auto-syncs when `selfHeal=true`.
 
 ---
 
