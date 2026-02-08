@@ -24,12 +24,12 @@ spec:
     - --insecure-registry=docker-registry.ci-cd.svc.cluster.local:5000
     - --insecure-registry=10.100.200.100:5000
     workingDir: /home/jenkins/agent
-	- name: tools
-		image: alpine/k8s:1.28.4
-		command:
-		- cat
-		tty: true
-		workingDir: /home/jenkins/agent
+  - name: tools
+    image: alpine/k8s:1.28.4
+    command:
+    - cat
+    tty: true
+    workingDir: /home/jenkins/agent
 '''
         }
     }
