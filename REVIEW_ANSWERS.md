@@ -1419,10 +1419,6 @@ git push
 
 # Jenkins builds, tests fail
 # Automatic rollback triggers
-
-# Verify rollback
-kubectl rollout history deployment/backend -n application
-# REVISION 3 (broken) → rolled back to REVISION 2
 ```
 
 **Important:** The rollback mechanism triggers when:

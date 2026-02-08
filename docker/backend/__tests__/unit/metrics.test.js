@@ -29,4 +29,3 @@ describe('System Metrics Unit Tests', () => {
     expect(osType.length).toBeGreaterThan(0);
   });
 });
-process.exit(1)
