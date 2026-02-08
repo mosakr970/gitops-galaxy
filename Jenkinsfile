@@ -168,7 +168,7 @@ spec:
                             git config user.name "Jenkins CI"
                             
                             git add environments/
-														git commit -m "[CI] Update image tags to ${VERSION} [ci skip]" || echo "No changes to commit"
+														git commit -m "[CI] Update image tags to \${VERSION} [ci skip]" || echo "No changes to commit"
 
 														# Push changes using repository origin but injecting credentials
 														ORIGIN_URL=$(git config --get remote.origin.url)
