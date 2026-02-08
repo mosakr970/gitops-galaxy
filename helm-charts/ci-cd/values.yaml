@@ -68,7 +68,6 @@ registry:
     port: 5000
     # Fixed ClusterIP so it doesn't change on restart
     clusterIP: "10.100.200.100"
-    nodePort: 30500
   
   persistence:
     enabled: true
