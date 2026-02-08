@@ -80,7 +80,7 @@ spec:
 										container('docker') {
 											dir('docker/backend') {
 												sh '''
-													docker run --rm ${BACKEND_IMAGE}:${VERSION} npm test || true
+													docker run --rm ${BACKEND_IMAGE}:${VERSION} npm test
 												'''
 											}
 										}
@@ -103,7 +103,7 @@ spec:
 										container('docker') {
 											dir('docker/frontend') {
 												sh '''
-													docker run --rm ${FRONTEND_IMAGE}:${VERSION} npm test || true
+													docker run --rm ${FRONTEND_IMAGE}:${VERSION} npm test
 												'''
 											}
 										}
