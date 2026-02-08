@@ -24,4 +24,6 @@ database:
   host: "postgresql.database.svc.cluster.local"
   port: "5432"
   name: "appdb"
+  username: "admin"
+  password: "admin123"
   existingSecret: "backend-db-credentials"

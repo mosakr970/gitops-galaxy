@@ -13,10 +13,11 @@ spec:
 
   source:
     repoURL: https://charts.bitnami.com/bitnami
-    targetRevision: "13.2.24"
+    targetRevision: "18.2.4"
     chart: postgresql
     helm:
       releaseName: postgresql
+      valueFiles: []
       values: |
         auth:
           enablePostgresUser: true

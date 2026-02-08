@@ -8,7 +8,7 @@ server:
   config:
     repositories: |
       - type: git
-        url: https://github.com/your-org/gitops-galaxy
+        url: https://gitea.kood.tech/mohamedsakr/gitops-galaxy.git
     
     resource.customizations: |
       argoproj.io/Application:

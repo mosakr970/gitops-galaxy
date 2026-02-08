@@ -2226,7 +2226,9 @@ spec:
     - CreateNamespace=true
     - PrunePropagationPolicy=foreground
     - PruneLast=true
+    - Validate=true
     - ApplyOutOfSyncOnly=true
+    - RespectIgnoreDifferences=true
     retry:
       limit: 5
       backoff:

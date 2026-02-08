@@ -71,8 +71,10 @@ database:
   enabled: true
   host: "postgresql"
   port: 5432
+  name: "appdb"
   username: "admin"
-  existingSecret: "postgresql-credentials"
+  password: "admin123"
+  existingSecret: "backend-db-credentials"
 
 networkPolicy:
   enabled: true
