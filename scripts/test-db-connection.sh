@@ -37,11 +37,12 @@ spec:
     args:
     - |
       echo "Testing database connection..."
-      PGPASSWORD=\$DATABASE_PASSWORD psql -h \$DATABASE_HOST -U \$DATABASE_USER -d \$DATABASE_NAME -c "
+      export PGPASSWORD
+      psql -h \$DATABASE_HOST -U \$DATABASE_USER -d \$DATABASE_NAME <<-EOSQL
         CREATE TABLE IF NOT EXISTS standalone_test (id SERIAL PRIMARY KEY, data TEXT, created_at TIMESTAMP DEFAULT NOW());
         INSERT INTO standalone_test (data) VALUES ('$TEST_VALUE');
         SELECT COUNT(*) as total_tests FROM standalone_test;
-      "
+EOSQL
       if [ \$? -eq 0 ]; then
         echo "✅ Database connection test PASSED"
         exit 0
@@ -54,7 +55,7 @@ spec:
       value: "$DB_HOST"
     - name: DATABASE_USER
       value: "$DB_USER"
-    - name: DATABASE_PASSWORD
+    - name: PGPASSWORD
       value: "$DB_PASS"
     - name: DATABASE_NAME
       value: "$DB_NAME"
