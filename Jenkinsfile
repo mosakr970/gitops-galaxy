@@ -163,22 +163,24 @@ spec:
                 echo 'Commiting changes...'
                 container('tools') {
 									withCredentials([usernamePassword(credentialsId: 'gitea-credentials', usernameVariable: 'GITEA_USER', passwordVariable: 'GITEA_TOKEN')]) {
-                        sh """
-                            git config user.email "jenkins@gitops-galaxy.local"
-                            git config user.name "Jenkins CI"
-                            
-                            git add environments/
-														git commit -m "[CI] Update image tags to \${VERSION} [ci skip]" || echo "No changes to commit"
+                                        script {
+                                            sh """
+                                                git config user.email "jenkins@gitops-galaxy.local"
+                                                git config user.name "Jenkins CI"
+                                                
+                                                git add environments/
+                                                git commit -m "[CI] Update image tags to \${VERSION} [ci skip]" || echo "No changes to commit"
 
-														# Push changes using repository origin but injecting credentials
-														ORIGIN_URL=$(git config --get remote.origin.url)
-														if [ -n "$ORIGIN_URL" ]; then
-															AUTH_URL=$(echo "$ORIGIN_URL" | sed -e "s#https://#https://${GITEA_USER}:${GITEA_TOKEN}@#")
-															git push "$AUTH_URL" HEAD:main || echo "Push skipped"
-														else
-															echo "No origin remote found; push skipped"
-														fi
-                        """
+                                                # Push changes using repository origin but injecting credentials
+                                                ORIGIN_URL=$(git config --get remote.origin.url)
+                                                if [ -n "$ORIGIN_URL" ]; then
+                                                    AUTH_URL=$(echo "$ORIGIN_URL" | sed -e "s#https://#https://${GITEA_USER}:${GITEA_TOKEN}@#")
+                                                    git push "$AUTH_URL" HEAD:main || echo "Push skipped"
+                                                else
+                                                    echo "No origin remote found; push skipped"
+                                                fi
+                                            """
+                                        }
 									}
 								}
 								echo 'Changes committed and pushed'
@@ -190,14 +192,14 @@ spec:
 								container('tools') {
 									script {
 										sh """
-												echo "ArgoCD will automatically detect changes and sync"
-												echo "Manually triggering sync for immediate deployment..."
-												
-												# If you have ArgoCD CLI configured:
-												# argocd app sync backend --server ${ARGOCD_SERVER} --insecure
-												# argocd app sync frontend --server ${ARGOCD_SERVER} --insecure
-												
-												echo "Check ArgoCD UI for deployment status"
+                                            echo "ArgoCD will automatically detect changes and sync"
+                                            echo "Manually triggering sync for immediate deployment..."
+                                            
+                                            # If you have ArgoCD CLI configured:
+                                            # argocd app sync backend --server ${ARGOCD_SERVER} --insecure
+                                            # argocd app sync frontend --server ${ARGOCD_SERVER} --insecure
+                                            
+                                            echo "Check ArgoCD UI for deployment status"
 										"""
 									}
 								}

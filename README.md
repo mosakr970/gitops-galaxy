@@ -119,7 +119,7 @@ kubectl apply -f k8s/ci-cd/
 kubectl get pods --all-namespaces
 argocd app list
 ```
-```
+```bash
 
 ## Access Points
 
@@ -460,3 +460,11 @@ minikube delete --purge
 - **Prometheus Documentation:** https://prometheus.io/docs/
 - **Elasticsearch Guide:** https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html
 - **Fluent Bit Documentation:** https://docs.fluentbit.io/
+
+```bash
+kubectl port-forward svc/argocd-server -n argocd 8080:443
+kubectl port-forward svc/jenkins -n ci-cd 8081:8080
+kubectl port-forward svc/frontend -n application 3000:3000
+kubectl port-forward svc/backend -n application 5000:5000
+kubectl port-forward svc/postgresql -n database 5432:5432
+```
