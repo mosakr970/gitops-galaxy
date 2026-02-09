@@ -165,6 +165,13 @@ kubectl port-forward svc/jenkins -n ci-cd 8081:8080
 kubectl port-forward svc/postgresql -n database 5432:5432
 # psql -h localhost -U admin -d appdb
 # Password: admin123
+
+[..] Access:
+kubectl port-forward svc/argocd-server -n argocd 8080:443
+kubectl port-forward svc/jenkins -n ci-cd 8081:8080
+kubectl port-forward svc/frontend -n application 3000:3000
+kubectl port-forward svc/backend -n application 5000:5000
+kubectl port-forward svc/postgresql -n database 5432:5432
 ```
 
 ---

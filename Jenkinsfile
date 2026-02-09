@@ -86,7 +86,7 @@ spec:
 										}
 									}
 								}
-								stage('Frontend') {
+								stage('Build Frontend') {
 									steps {
 										container('docker') {
 											dir('docker/frontend') {
